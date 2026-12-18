@@ -18,8 +18,11 @@ import dev.railpal.data.tdx.TdxCallCounter
 import dev.railpal.data.tdx.TdxDataSource
 import dev.railpal.data.tdx.TdxFakeInterceptor
 import dev.railpal.data.tdx.TdxMapper
+import dev.railpal.domain.CandidateSource
+import dev.railpal.domain.CandidateTrip
 import dev.railpal.domain.DayType
 import dev.railpal.domain.DelayMerger
+import dev.railpal.riding.RidingStore
 import dev.railpal.domain.FareClass
 import dev.railpal.domain.Journey
 import dev.railpal.domain.JourneyPlanner
@@ -115,6 +118,7 @@ class TraRepository(private val context: Context) {
     val routeLearner = RouteLearner(routeUsageDao)
     val credentials = CredentialStore(context)
     val settings = SettingsStore(context)
+    val ridingStore = RidingStore(context)
 
     /** 中華民國政府行政機關辦公日曆表（內建 2026–2027，支援 filesDir 每年更新覆蓋）。 */
     @Volatile var calendar: TaiwanCalendar = loadCalendar()
@@ -579,6 +583,72 @@ class TraRepository(private val context: Context) {
 
     /** 全部清除搜尋歷史（我的最愛不受影響）。 */
     suspend fun clearHistory() = historyDao.deleteAll()
+
+    /**
+     * 收集自動偵測上車的候選班次（純本機時刻表，0 API 呼叫）：
+     * 來源涵蓋最近查詢歷史、最愛車次與最愛路線。
+     */
+    suspend fun ridingCandidates(date: LocalDate = now().toLocalDate()): List<CandidateTrip> {
+        val trips = localTimetable(date, fetchPriority = null).trips
+        if (trips.isEmpty()) return emptyList()
+        val byNo = trips.associateBy { it.trainNo }
+        val out = ArrayList<CandidateTrip>()
+        val seen = HashSet<Pair<String, String>>()
+
+        val favRoutes = favoriteDao.all()
+        val favDestByOrigin = favRoutes.groupBy { it.originId }.mapValues { (_, list) -> list.first().destId }
+
+        // 1. 最愛車次（明確指定車次＋起訖站）
+        for (ft in favoriteTrainDao.all()) {
+            val trip = byNo[ft.trainNo] ?: continue
+            val fromIdx = trip.indexOf(ft.originId)
+            val toIdx = trip.indexOf(ft.destId)
+            if (fromIdx >= 0 && toIdx > fromIdx && seen.add(trip.trainNo to ft.originId)) {
+                out += CandidateTrip(
+                    trip = trip,
+                    originStationId = ft.originId,
+                    searchDestId = ft.destId,
+                    favoriteRouteDestId = favDestByOrigin[ft.originId],
+                    source = CandidateSource.FAVORITE_TRAIN,
+                )
+            }
+        }
+
+        // 2. 最近查詢歷史（前 5 條路線的直達車）
+        for (h in historyDao.top(5)) {
+            for (trip in trips) {
+                val fromIdx = trip.indexOf(h.originId)
+                val toIdx = trip.indexOf(h.destId)
+                if (fromIdx >= 0 && toIdx > fromIdx && seen.add(trip.trainNo to h.originId)) {
+                    out += CandidateTrip(
+                        trip = trip,
+                        originStationId = h.originId,
+                        searchDestId = h.destId,
+                        favoriteRouteDestId = favDestByOrigin[h.originId],
+                        source = CandidateSource.SEARCH_HISTORY,
+                    )
+                }
+            }
+        }
+
+        // 3. 最愛路線的直達車
+        for (f in favRoutes) {
+            for (trip in trips) {
+                val fromIdx = trip.indexOf(f.originId)
+                val toIdx = trip.indexOf(f.destId)
+                if (fromIdx >= 0 && toIdx > fromIdx && seen.add(trip.trainNo to f.originId)) {
+                    out += CandidateTrip(
+                        trip = trip,
+                        originStationId = f.originId,
+                        searchDestId = null,
+                        favoriteRouteDestId = f.destId,
+                        source = CandidateSource.FAVORITE_ROUTE,
+                    )
+                }
+            }
+        }
+        return out
+    }
 
     /** 依今日日期類型、路線規則、上班日預設路線與自動學習選出 Widget 要顯示的路線（純本機，0 API 呼叫）。 */
     suspend fun selectedWidgetRoutes(dayType: DayType = dayType()): List<SelectedWidgetRoute> {

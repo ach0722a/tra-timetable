@@ -18,7 +18,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.DirectionsTransit
 import androidx.compose.material.icons.filled.SwapHoriz
+import dev.railpal.domain.Leg
+import dev.railpal.domain.RidingProgress
+import dev.railpal.domain.TrainEta
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Map
@@ -93,6 +97,13 @@ fun HomeScreen(
     var showTime by remember { mutableStateOf(false) }
     var showTrainLookup by remember { mutableStateOf(false) }
     var showTypeMenu by remember { mutableStateOf(false) }
+    val ridingSession by vm.ridingSession.collectAsState()
+    val ridingProgress by vm.ridingProgress.collectAsState()
+    var pendingBoardLeg by remember { mutableStateOf<Leg?>(null) }
+    val requestBoardPermission = rememberStartRidingLauncher {
+        pendingBoardLeg?.let { vm.startRiding(it, manual = true) }
+        pendingBoardLeg = null
+    }
 
     Column(modifier) {
         TopAppBar(
@@ -114,6 +125,16 @@ fun HomeScreen(
         )
         LazyColumn(contentPadding = PaddingValues(16.dp, 12.dp, 16.dp, 32.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (state.sourceReady && state.mock) item { MockBanner(true, Modifier.fillMaxWidth()) }
+            ridingProgress?.let { rp ->
+                item(key = "active_riding") {
+                    ActiveRidingCard(
+                        progress = rp,
+                        onOpen = { vm.openRidingTrain(rp.session.trainNo, twoPane) },
+                        onChangeAlighting = vm::openChangeAlightingDialog,
+                        onStop = vm::stopRiding,
+                    )
+                }
+            }
             item {
                 Row(verticalAlignment = Alignment.Bottom) {
                     StationButton("出發", state.origin?.name, Modifier.weight(1f)) { picking = Picking.ORIGIN }
@@ -198,10 +219,23 @@ fun HomeScreen(
                     FavoriteCard(p, state, onClick = { vm.searchRoute(p.route.originId, p.route.destId) })
                 }
                 items(state.favoriteTrainStatuses, key = { "ft" + it.favorite.id }) { st ->
+                    val isRiding = ridingSession?.trainNo == st.favorite.trainNo
+                    val leg = st.option?.journey?.legs?.firstOrNull()
                     FavoriteTrainCard(
                         status = st,
                         state = state,
                         onClick = { vm.openFavoriteTrain(st, twoPane) },
+                        isRiding = isRiding,
+                        onToggleRiding = if (leg != null) {
+                            {
+                                if (isRiding) {
+                                    vm.stopRiding()
+                                } else {
+                                    pendingBoardLeg = leg
+                                    requestBoardPermission()
+                                }
+                            }
+                        } else null,
                     )
                 }
             }
@@ -427,6 +461,8 @@ private fun FavoriteCard(p: PinnedSummary, state: UiState, onClick: () -> Unit) 
             p.next.forEachIndexed { i, o ->
                 val first = o.journey.legs.first()
                 val isFavTrain = o.journey.isDirect && first.trip.trainNo in favNos
+                val live = state.live?.trains?.get(first.trip.trainNo)
+                val delayed = TrainEta.isDelayed(live?.delayMinutes)
                 Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (isFavTrain) {
                         Text(
@@ -439,14 +475,59 @@ private fun FavoriteCard(p: PinnedSummary, state: UiState, onClick: () -> Unit) 
                     TrainBadge(first.trip)
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        "${TimeParser.format(o.journey.departure)} → ${TimeParser.format(o.journey.arrival)}",
+                        "${TimeParser.format(o.journey.departure)} → ",
                         style = if (i == 0) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge,
                         fontWeight = if (i == 0) FontWeight.Bold else FontWeight.Normal,
                     )
+                    Text(
+                        if (delayed) TrainEta.formatEstimatedTime(o.journey.arrival, live?.delayMinutes) else TimeParser.format(o.journey.arrival),
+                        style = if (i == 0) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge,
+                        fontWeight = if (i == 0 || delayed) FontWeight.Bold else FontWeight.Normal,
+                        color = if (delayed) RailColors.late else MaterialTheme.colorScheme.onSurface,
+                    )
                     if (!o.journey.isDirect) Text(" 轉乘", style = MaterialTheme.typography.labelMedium)
                     Box(Modifier.weight(1f))
-                    DelayChip(state.live?.trains?.get(first.trip.trainNo))
+                    DelayChip(live)
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActiveRidingCard(
+    progress: RidingProgress,
+    onOpen: () -> Unit,
+    onChangeAlighting: () -> Unit,
+    onStop: () -> Unit,
+) {
+    Surface(
+        onClick = onOpen,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shadowElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.DirectionsTransit, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.secondary)
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "搭乘中 · ${progress.notificationTitle}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Text(
+                progress.notificationBody,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = onChangeAlighting) { Text("改下車站") }
+                OutlinedButton(onClick = onStop) { Text("結束搭乘") }
             }
         }
     }

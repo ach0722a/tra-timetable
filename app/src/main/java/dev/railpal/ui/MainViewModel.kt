@@ -33,14 +33,21 @@ import dev.railpal.domain.CoarseCoordinate
 import dev.railpal.domain.DayType
 import dev.railpal.domain.FareClass
 import dev.railpal.domain.Journey
+import dev.railpal.domain.Leg
 import dev.railpal.domain.LocationOriginResolver
+import dev.railpal.domain.RidingDetector
+import dev.railpal.domain.RidingProgress
+import dev.railpal.domain.RidingSession
 import dev.railpal.domain.Station
 import dev.railpal.domain.TimeParser
 import dev.railpal.domain.TrainClass
 import dev.railpal.domain.WidgetRule
+import dev.railpal.riding.AutoBoardingMonitorWorker
+import dev.railpal.riding.RidingForegroundService
 import dev.railpal.widget.RouteWidget
 import dev.railpal.widget.WidgetState
 import dev.railpal.work.DailySyncWorker
+import dev.railpal.work.WidgetRefreshScheduler
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -185,6 +192,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val settings = repo.settings.settings.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
     val lastSync = repo.lastSync().stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    /** 搭乘中模式即時工作階段與進度（與前景服務共用狀態）。 */
+    val ridingSession: StateFlow<RidingSession?> = repo.ridingStore.session
+    val ridingProgress: StateFlow<RidingProgress?> = repo.ridingStore.progress
+
+    private val _showChangeAlighting = MutableStateFlow(false)
+    val showChangeAlighting: StateFlow<Boolean> = _showChangeAlighting.asStateFlow()
+
     /** Activity 是否在前景（由 MainActivity 的生命週期設定）。 */
     private val foreground = MutableStateFlow(false)
 
@@ -200,7 +214,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         foreground.value = v
         if (v) {
             _state.update { it.copy(todayDayType = repo.dayType()) }
-            viewModelScope.launch { RouteWidget.updateIfDayStateChanged(getApplication()) }
+            viewModelScope.launch {
+                RouteWidget.updateIfDayStateChanged(getApplication())
+                WidgetRefreshScheduler.scheduleNext(getApplication())
+            }
         }
     }
 
@@ -666,6 +683,123 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         repo.settings.setMinTransfer(v)
         repo.onSourceChanged()
     }
+
+    // ---- 搭乘中模式 ----
+    fun startRiding(leg: Leg, manual: Boolean = true) {
+        viewModelScope.launch {
+            val favDest = favorites.value.firstOrNull { it.originId == leg.from.stationId }?.destId
+            val destId = RidingDetector.resolveDefaultAlightingStation(
+                trip = leg.trip,
+                originStationId = leg.from.stationId,
+                searchDestId = leg.to.stationId,
+                favoriteRouteDestId = favDest,
+            )
+            startRidingInternal(
+                trainNo = leg.trip.trainNo,
+                typeName = leg.trip.displayTypeName,
+                originId = leg.from.stationId,
+                alightingId = destId,
+                manual = manual,
+            )
+        }
+    }
+
+    fun startRiding(
+        trainNo: String,
+        typeName: String,
+        originId: String,
+        alightingId: String,
+        manual: Boolean = true,
+    ) {
+        startRidingInternal(trainNo, typeName, originId, alightingId, manual)
+    }
+
+    private fun startRidingInternal(
+        trainNo: String,
+        typeName: String,
+        originId: String,
+        alightingId: String,
+        manual: Boolean,
+    ) {
+        RidingForegroundService.startRiding(
+            context = getApplication(),
+            trainNo = trainNo,
+            typeName = typeName,
+            originStationId = originId,
+            alightingStationId = alightingId,
+            manual = manual,
+        )
+        val destName = _state.value.stations.firstOrNull { it.id == alightingId }?.name ?: alightingId
+        _state.update { it.copy(message = "已開啟搭乘中進度通知（$typeName $trainNo 次，往$destName）") }
+    }
+
+    fun stopRiding() {
+        _showChangeAlighting.value = false
+        RidingForegroundService.stopRiding(getApplication())
+        viewModelScope.launch { WidgetRefreshScheduler.scheduleNext(getApplication()) }
+        _state.update { it.copy(message = "已結束搭乘追蹤") }
+    }
+
+    fun openChangeAlightingDialog() {
+        val session = ridingSession.value ?: return
+        _showChangeAlighting.value = true
+        if (ridingProgress.value == null) {
+            viewModelScope.launch {
+                val today = TraRepository.now().toLocalDate()
+                val trip = runCatching {
+                    repo.trainByNo(session.trainNo, today) ?: repo.trainByNo(session.trainNo, today.minusDays(1))
+                }.getOrNull() ?: return@launch
+                val stationsById = _state.value.stations.associateBy { it.id }
+                val live = (_state.value.live ?: repo.cachedLive())?.trains?.get(trip.trainNo)
+                val progress = dev.railpal.domain.RidingTracker.evaluate(
+                    session = session,
+                    trip = trip,
+                    stationsById = stationsById,
+                    live = live,
+                    nowMin = TraRepository.nowMinutes(),
+                )
+                repo.ridingStore.updateProgress(progress)
+            }
+        }
+    }
+
+    fun dismissChangeAlightingDialog() {
+        _showChangeAlighting.value = false
+    }
+
+    fun changeAlightingStation(stationId: String) {
+        _showChangeAlighting.value = false
+        RidingForegroundService.changeAlighting(getApplication(), stationId)
+        val name = _state.value.stations.firstOrNull { it.id == stationId }?.name ?: stationId
+        _state.update { it.copy(message = "已更改下車站為$name，通知已同步更新") }
+    }
+
+    fun openRidingTrain(trainNo: String, twoPane: Boolean) = viewModelScope.launch {
+        initialSetupJob?.join()
+        val session = ridingSession.value
+        val today = TraRepository.now().toLocalDate()
+        val trip = runCatching { repo.trainByNo(trainNo, today) ?: repo.trainByNo(trainNo, today.minusDays(1)) }.getOrNull()
+            ?: return@launch
+        val fromIdx = session?.let { trip.indexOf(it.originStationId) }?.takeIf { it >= 0 } ?: 0
+        val toIdx = session?.let { trip.indexOf(it.alightingStationId) }?.takeIf { it > fromIdx } ?: trip.stops.lastIndex
+        val opt = JourneyOption(Journey(listOf(Leg(trip, fromIdx, toIdx))), null)
+        select(opt, twoPane)
+    }
+
+    fun setAutoDetectRiding(enabled: Boolean) = viewModelScope.launch {
+        repo.settings.setAutoDetectRiding(enabled)
+        AutoBoardingMonitorWorker.syncSchedule(getApplication(), enabled)
+        _state.update {
+            it.copy(
+                message = if (enabled) "已開啟自動偵測上車（僅在車站附近開車前後 15 分鐘短暫啟用）"
+                else "已關閉自動偵測上車，仍可手動點「我在這班車上」",
+            )
+        }
+    }
+
+    suspend fun hasPromptedBgLocation(): Boolean = repo.settings.bgLocationPrompted()
+
+    fun markBgLocationPrompted() = viewModelScope.launch { repo.settings.markBgLocationPrompted() }
 
     fun syncNow() = viewModelScope.launch {
         try {

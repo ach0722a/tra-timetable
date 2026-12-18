@@ -50,9 +50,11 @@ import dev.railpal.data.LiveSnapshot
 import dev.railpal.data.TraRepository
 import dev.railpal.domain.DayType
 import dev.railpal.domain.TimeParser
+import dev.railpal.domain.TrainEta
 import dev.railpal.ui.MainActivity
 import dev.railpal.ui.PinnedSummary
 import dev.railpal.work.WidgetMidnightWorker
+import dev.railpal.work.WidgetRefreshScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -66,7 +68,13 @@ data class WidgetRow(
     val isFavoriteTrain: Boolean = false,
     val trainType: String = WidgetThemeColors.trainTypeLabel(train.substringBefore(" ")),
     val trainNo: String = train.substringAfter(" ", ""),
-)
+    val scheduledArr: String = arr,
+) {
+    val isDelayed: Boolean get() = TrainEta.isDelayed(delay)
+    val heroArrText: String get() = if (isDelayed) "→ 預計 $arr" else "→ $arr"
+    val compactArrText: String get() = "→$arr"
+    val wideSecondaryArrText: String get() = if (isDelayed) "→預計$arr" else "→$arr"
+}
 
 data class WidgetRoute(
     val originId: String,
@@ -132,6 +140,32 @@ class RouteWidget : GlanceAppWidget() {
 
         fun shortType(t: String) = WidgetThemeColors.trainTypeLabel(t)
 
+        /** 依班次表定時刻與即時誤點組裝單列 WidgetRow（抵達時間自動加上誤點並處理跨午夜）。 */
+        fun buildRow(
+            scheduledDepMin: Int,
+            scheduledArrMin: Int,
+            rawTypeName: String,
+            trainNo: String,
+            delayMinutes: Int?,
+            transfer: Boolean,
+            isFavoriteTrain: Boolean = false,
+        ): WidgetRow {
+            val shortType = WidgetThemeColors.trainTypeLabel(rawTypeName)
+            val scheduledArr = TimeParser.format(scheduledArrMin)
+            val estimatedArr = TrainEta.formatEstimatedTime(scheduledArrMin, delayMinutes)
+            return WidgetRow(
+                dep = TimeParser.format(scheduledDepMin),
+                arr = estimatedArr,
+                train = "$shortType $trainNo",
+                delay = delayMinutes,
+                transfer = transfer,
+                isFavoriteTrain = isFavoriteTrain,
+                trainType = shortType,
+                trainNo = trainNo,
+                scheduledArr = scheduledArr,
+            )
+        }
+
         /** 建立指定日期類型的 Widget 畫面狀態（純本機或使用傳入的 live，供 Widget 與設定頁預覽共用）。 */
         suspend fun buildState(
             repo: TraRepository,
@@ -153,16 +187,14 @@ class RouteWidget : GlanceAppWidget() {
                         reason = sel.reason,
                         rows = up.options.map { o ->
                             val first = o.journey.legs.first()
-                            val shortType = WidgetThemeColors.trainTypeLabel(first.trip.typeName)
-                            WidgetRow(
-                                dep = TimeParser.format(o.journey.departure),
-                                arr = TimeParser.format(o.journey.arrival),
-                                train = "$shortType ${first.trip.trainNo}",
-                                delay = live?.trains?.get(first.trip.trainNo)?.delayMinutes,
+                            buildRow(
+                                scheduledDepMin = o.journey.departure,
+                                scheduledArrMin = o.journey.arrival,
+                                rawTypeName = first.trip.typeName,
+                                trainNo = first.trip.trainNo,
+                                delayMinutes = live?.trains?.get(first.trip.trainNo)?.delayMinutes,
                                 transfer = !o.journey.isDirect,
                                 isFavoriteTrain = o.journey.isDirect && first.trip.trainNo in up.favoriteTrainNos,
-                                trainType = shortType,
-                                trainNo = first.trip.trainNo,
                             )
                         },
                         emptyText = PinnedSummary(r, up).emptyText,
@@ -458,11 +490,11 @@ class RouteWidget : GlanceAppWidget() {
                             maxLines = 1,
                         )
                         Text(
-                            text = " → ${row.arr}",
+                            text = " ${row.heroArrText}",
                             style = TextStyle(
-                                color = GlancePalette.textSecondary,
+                                color = if (row.isDelayed) GlancePalette.lateText else GlancePalette.textSecondary,
                                 fontSize = spec.heroArrSp.sp,
-                                fontWeight = FontWeight.Medium,
+                                fontWeight = if (row.isDelayed) FontWeight.Bold else FontWeight.Medium,
                             ),
                             maxLines = 1,
                             modifier = GlanceModifier.padding(bottom = 2.dp),
@@ -499,11 +531,11 @@ class RouteWidget : GlanceAppWidget() {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "→ ${row.arr}",
+                        text = row.heroArrText,
                         style = TextStyle(
-                            color = GlancePalette.textSecondary,
+                            color = if (row.isDelayed) GlancePalette.lateText else GlancePalette.textSecondary,
                             fontSize = spec.heroArrSp.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = if (row.isDelayed) FontWeight.Bold else FontWeight.Medium,
                         ),
                         maxLines = 1,
                         modifier = GlanceModifier.defaultWeight(),
@@ -557,11 +589,11 @@ class RouteWidget : GlanceAppWidget() {
                         maxLines = 1,
                     )
                     Text(
-                        text = "→${row.arr}",
+                        text = row.wideSecondaryArrText,
                         style = TextStyle(
-                            color = GlancePalette.textSecondary,
+                            color = if (row.isDelayed) GlancePalette.lateText else GlancePalette.textSecondary,
                             fontSize = spec.secondaryArrSp.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = if (row.isDelayed) FontWeight.Bold else FontWeight.Medium,
                         ),
                         maxLines = 1,
                         modifier = GlanceModifier.padding(start = 3.dp, bottom = 1.dp),
@@ -604,11 +636,11 @@ class RouteWidget : GlanceAppWidget() {
                         )
                         if (spec.isWide) {
                             Text(
-                                text = " → ${row.arr}",
+                                text = " ${row.heroArrText}",
                                 style = TextStyle(
-                                    color = GlancePalette.textSecondary,
+                                    color = if (row.isDelayed) GlancePalette.lateText else GlancePalette.textSecondary,
                                     fontSize = spec.secondaryArrSp.sp,
-                                    fontWeight = FontWeight.Medium,
+                                    fontWeight = if (row.isDelayed) FontWeight.Bold else FontWeight.Medium,
                                 ),
                                 maxLines = 1,
                                 modifier = GlanceModifier.padding(top = 2.dp),
@@ -642,11 +674,11 @@ class RouteWidget : GlanceAppWidget() {
                     if (!spec.isWide) {
                         val tightCompact = row.trainType.length >= 4
                         Text(
-                            text = "→${row.arr}",
+                            text = row.compactArrText,
                             style = TextStyle(
-                                color = GlancePalette.textSecondary,
+                                color = if (row.isDelayed) GlancePalette.lateText else GlancePalette.textSecondary,
                                 fontSize = if (tightCompact) 11.sp else 12.sp,
-                                fontWeight = FontWeight.Medium,
+                                fontWeight = if (row.isDelayed) FontWeight.Bold else FontWeight.Medium,
                             ),
                             maxLines = 1,
                             modifier = GlanceModifier.padding(start = 2.dp),
@@ -806,6 +838,7 @@ class RefreshAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         RailPalApp.repo(context).live(force = true)
         RouteWidget().update(context, glanceId)
+        WidgetRefreshScheduler.scheduleNext(context)
     }
 }
 

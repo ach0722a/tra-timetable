@@ -1,0 +1,235 @@
+package dev.railpal.riding
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import dev.railpal.R
+import dev.railpal.domain.RidingProgress
+import dev.railpal.domain.ScoredCandidate
+import dev.railpal.ui.MainActivity
+
+/**
+ * 搭乘中模式通知建構工具：
+ * 1. 常駐進度通知（靜音、可點「改下車站」或「結束搭乘」）
+ * 2. 到站前高優先權提醒通知（震動＋音效，同趟僅一次）
+ * 3. 上車確認通知（「你在 XXX 次嗎？」一鍵確認或略過）
+ */
+object RidingNotifications {
+    const val CHANNEL_ONGOING = "riding_ongoing"
+    const val CHANNEL_ALERTS = "riding_alerts"
+
+    const val NOTIF_ID_ONGOING = 3001
+    const val NOTIF_ID_ALIGHTING_ALERT = 3002
+    const val NOTIF_ID_CONFIRM_BOARDING = 3003
+
+    fun ensureChannels(context: Context) {
+        val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val ongoing = NotificationChannel(
+            CHANNEL_ONGOING,
+            "搭乘中進度",
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = "顯示目前搭乘車次的即時誤點、預計抵達時間與剩餘站數"
+            setShowBadge(false)
+        }
+        val alerts = NotificationChannel(
+            CHANNEL_ALERTS,
+            "到站提醒與上車確認",
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = "距離下車站剩 1 站或 5 分鐘內時提醒準備下車，以及自動偵測上車確認"
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0L, 300L, 180L, 300L)
+        }
+        mgr.createNotificationChannel(ongoing)
+        mgr.createNotificationChannel(alerts)
+    }
+
+    fun hasNotificationPermission(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun buildOngoingNotification(context: Context, progress: RidingProgress): Notification {
+        ensureChannels(context)
+        val openTrainIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_OPEN_RIDING_TRAIN, progress.session.trainNo)
+        }
+        val contentPi = PendingIntent.getActivity(
+            context,
+            101,
+            openTrainIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val changeAlightingIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_OPEN_CHANGE_ALIGHTING, true)
+            putExtra(MainActivity.EXTRA_OPEN_RIDING_TRAIN, progress.session.trainNo)
+        }
+        val changePi = PendingIntent.getActivity(
+            context,
+            102,
+            changeAlightingIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val stopIntent = RidingForegroundService.stopIntent(context)
+        val stopPi = PendingIntent.getService(
+            context,
+            103,
+            stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val bigText = buildString {
+            append(progress.notificationBody)
+            progress.currentPositionText?.let { append("\n目前位置：$it") }
+        }
+
+        return NotificationCompat.Builder(context, CHANNEL_ONGOING)
+            .setSmallIcon(R.drawable.ic_notif_train)
+            .setContentTitle(progress.notificationTitle)
+            .setContentText(progress.notificationBody)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(contentPi)
+            .addAction(0, "改下車站", changePi)
+            .addAction(0, "結束搭乘", stopPi)
+            .build()
+    }
+
+    fun buildPlaceholderOngoingNotification(context: Context, trainLabel: String): Notification {
+        ensureChannels(context)
+        val stopPi = PendingIntent.getService(
+            context,
+            103,
+            RidingForegroundService.stopIntent(context),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(context, CHANNEL_ONGOING)
+            .setSmallIcon(R.drawable.ic_notif_train)
+            .setContentTitle("$trainLabel · 搭乘中")
+            .setContentText("正在同步即時誤點與剩餘站數…")
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .addAction(0, "結束搭乘", stopPi)
+            .build()
+    }
+
+    fun postAlightingAlert(context: Context, progress: RidingProgress) {
+        if (!hasNotificationPermission(context)) return
+        ensureChannels(context)
+        val openTrainIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_OPEN_RIDING_TRAIN, progress.session.trainNo)
+        }
+        val pi = PendingIntent.getActivity(
+            context,
+            201,
+            openTrainIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notif = NotificationCompat.Builder(context, CHANNEL_ALERTS)
+            .setSmallIcon(R.drawable.ic_notif_train)
+            .setContentTitle(progress.alightingAlertTitle)
+            .setContentText(progress.alightingAlertBody)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(progress.alightingAlertBody))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setAutoCancel(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(pi)
+            .build()
+        runCatching { NotificationManagerCompat.from(context).notify(NOTIF_ID_ALIGHTING_ALERT, notif) }
+    }
+
+    fun postBoardingConfirmation(
+        context: Context,
+        candidate: ScoredCandidate,
+        alightingStationName: String,
+    ) {
+        if (!hasNotificationPermission(context)) return
+        ensureChannels(context)
+        val trip = candidate.candidate.trip
+        val label = "${trip.displayTypeName} ${trip.trainNo} 次"
+
+        val confirmIntent = RidingForegroundService.startIntent(
+            context = context,
+            trainNo = trip.trainNo,
+            typeName = trip.displayTypeName,
+            originStationId = candidate.candidate.originStationId,
+            alightingStationId = candidate.alightingStationId,
+            manual = true,
+        )
+        val confirmPi = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            PendingIntent.getForegroundService(
+                context,
+                301,
+                confirmIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        } else {
+            PendingIntent.getService(
+                context,
+                301,
+                confirmIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
+
+        val dismissIntent = Intent(context, RidingActionReceiver::class.java).apply {
+            action = RidingActionReceiver.ACTION_DISMISS_CONFIRM
+            putExtra(RidingActionReceiver.EXTRA_TRAIN_NO, trip.trainNo)
+        }
+        val dismissPi = PendingIntent.getBroadcast(
+            context,
+            302,
+            dismissIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val body = "偵測到列車正往 $alightingStationName 方向行駛，點一下開啟搭乘中進度與下車提醒。"
+        val notif = NotificationCompat.Builder(context, CHANNEL_ALERTS)
+            .setSmallIcon(R.drawable.ic_notif_train)
+            .setContentTitle("你在 $label 嗎？")
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(confirmPi)
+            .addAction(0, "是，我在這班車上", confirmPi)
+            .addAction(0, "略過", dismissPi)
+            .build()
+        runCatching { NotificationManagerCompat.from(context).notify(NOTIF_ID_CONFIRM_BOARDING, notif) }
+    }
+
+    fun cancelAllRidingNotifications(context: Context) {
+        val mgr = NotificationManagerCompat.from(context)
+        runCatching { mgr.cancel(NOTIF_ID_ONGOING) }
+        runCatching { mgr.cancel(NOTIF_ID_CONFIRM_BOARDING) }
+    }
+
+    fun cancelConfirmation(context: Context) {
+        runCatching { NotificationManagerCompat.from(context).cancel(NOTIF_ID_CONFIRM_BOARDING) }
+    }
+}

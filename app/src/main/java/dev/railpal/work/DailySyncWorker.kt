@@ -83,10 +83,14 @@ class MonthlyFareWorker(context: Context, params: WorkerParameters) : CoroutineW
     }
 }
 
-/** Widget 定期刷新（WorkManager 最短 15 分鐘）：桌面沒有 Widget 時不會打 API；有的話每次最多 1 次（即時動態）。 */
+/** Widget 定期刷新（WorkManager 最短 15 分鐘）：桌面沒有 Widget 時不會打 API；若快開車則自動啟動 2 分鐘快速排程。 */
 class WidgetRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        RouteWidget.updateAll(applicationContext)
+        val repo = RailPalApp.repo(applicationContext)
+        if (!repo.ridingStore.isRiding) {
+            RouteWidget.updateAll(applicationContext)
+        }
+        WidgetRefreshScheduler.scheduleNext(applicationContext)
         return Result.success()
     }
 

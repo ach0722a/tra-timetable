@@ -1,5 +1,10 @@
 package dev.railpal.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -21,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -48,15 +54,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import dev.railpal.data.ThemeMode
 import dev.railpal.data.TraRepository
 import dev.railpal.domain.DayType
+import dev.railpal.riding.RidingNotifications
 import dev.railpal.widget.WidgetLayoutSpec
 import dev.railpal.widget.WidgetRoute
 import dev.railpal.widget.WidgetRow
@@ -81,6 +90,38 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modif
     var previewDayType by remember(state.todayDayType) { mutableStateOf(state.todayDayType) }
     var previewWide by remember { mutableStateOf(false) }
     var widgetPreview by remember { mutableStateOf<WidgetState?>(null) }
+    var showBgLocationDialog by remember { mutableStateOf(false) }
+    var bgPermissionStatus by remember { mutableStateOf(0) } // 觸發權限狀態重讀
+
+    val ctx = LocalContext.current
+    val hasCoarse = remember(bgPermissionStatus) {
+        ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    }
+    val hasBgLocation = remember(bgPermissionStatus) {
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
+    }
+    val requestNotifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        bgPermissionStatus++
+    }
+    val requestBgLocPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        bgPermissionStatus++
+        vm.setAutoDetectRiding(true)
+    }
+    val requestCoarsePerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        bgPermissionStatus++
+        if (granted) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_BACKGROUND_LOCATION) != PackageManager.PERMISSION_GRANTED
+            ) {
+                showBgLocationDialog = true
+            } else {
+                vm.setAutoDetectRiding(true)
+            }
+        } else {
+            vm.setAutoDetectRiding(false)
+        }
+    }
 
     LaunchedEffect(previewDayType, settings, favorites, favTrains, routeUsage, state.pinned) {
         widgetPreview = vm.loadWidgetPreview(previewDayType)
@@ -97,6 +138,55 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modif
         ) {
             ElevatedCard {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("搭乘中模式與自動偵測上車", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("自動偵測上車（搭乘中模式）", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                if (settings.autoDetectRiding) {
+                                    if (hasBgLocation) "已啟用（已取得背景大約位置）" else "已啟用（前景大約位置，手動模式隨時可用）"
+                                } else {
+                                    "目前關閉；仍可在班次頁手動點「我在這班車上」"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                        }
+                        Switch(
+                            checked = settings.autoDetectRiding,
+                            onCheckedChange = { enable ->
+                                if (!enable) {
+                                    vm.setAutoDetectRiding(false)
+                                } else {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                        !RidingNotifications.hasNotificationPermission(ctx)
+                                    ) {
+                                        requestNotifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                    if (!hasCoarse) {
+                                        showBgLocationDialog = true
+                                    } else if (!hasBgLocation) {
+                                        showBgLocationDialog = true
+                                    } else {
+                                        vm.setAutoDetectRiding(true)
+                                    }
+                                }
+                            },
+                        )
+                    }
+                    Text(
+                        "省電運作方式：只會在最近查詢或最愛班次開車前後 15 分鐘、且手機在出發站 500 公尺內時，短暫以「大約位置（非高精度 GPS）」每 30–60 秒確認一次是否上車；上車後於通知列即時顯示誤點、預計抵達時間、剩餘站數，到站前 1 站或 5 分鐘內震動提醒，下車即完全停止服務。",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        "隱私保證：所有定位座標僅在手機記憶體中本機運算，絕不上傳任何伺服器、絕不寫入記錄檔或本機檔案。即使不開啟自動偵測或拒絕背景定位，仍可隨時在班次詳情、查詢結果或最愛車次點「我在這班車上」使用完整通知與下車提醒。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            ElevatedCard {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("桌面 Widget 與放假自動切換", style = MaterialTheme.typography.titleMedium)
                     val today = TraRepository.now().toLocalDate()
                     val yearsText = vm.repo.calendar.years.sorted().joinToString("、").ifEmpty { "週末判斷" }
@@ -106,7 +196,7 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modif
                         color = MaterialTheme.colorScheme.secondary,
                     )
                     Text(
-                        "Widget 會於每日 00:00 與放假狀態變更時自動依本機資料切換路線（不增加 TDX 呼叫），同路線優先顯示尚未發車的最愛車次。",
+                        "平常每 15 分鐘省電更新；下一班車 25 分鐘內發車自動加速為每 2 分鐘，搭乘中與常駐通知共用即時快取（0 額外呼叫）。誤點時抵達時間會自動加上誤點並以紅字標示。",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     HorizontalDivider(Modifier.padding(vertical = 4.dp))
@@ -287,6 +377,42 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modif
                 }
             }
         }
+    }
+
+    if (showBgLocationDialog) {
+        AlertDialog(
+            onDismissRequest = { showBgLocationDialog = false },
+            title = { Text("背景大約位置權限說明") },
+            text = {
+                Text(
+                    "自動偵測上車只會在你查詢過或最愛班次「開車前後 15 分鐘」且靠近出發站 500 公尺內時，短暫讀取一次手機大約位置（不開高精度 GPS），確認已離站或到達即立刻關閉。\n\n" +
+                        "所有座標只在本機記憶體計算，絕不上傳、不寫入 log 或檔案。若不想授與背景位置，點「暫不開啟」即可，你仍可隨時手動點「我在這班車上」。",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showBgLocationDialog = false
+                        vm.markBgLocationPrompted()
+                        if (!hasCoarse) {
+                            requestCoarsePerm.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !hasBgLocation) {
+                            requestBgLocPerm.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                        } else {
+                            vm.setAutoDetectRiding(true)
+                        }
+                    },
+                ) { Text("了解並前往授權") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showBgLocationDialog = false
+                        vm.markBgLocationPrompted()
+                    },
+                ) { Text("暫不開啟") }
+            },
+        )
     }
 
     if (pickingWorkday) {
@@ -521,10 +647,10 @@ private fun PreviewHeroCard(
                     Row(Modifier.weight(1f), verticalAlignment = Alignment.Bottom) {
                         Text(row.dep, color = textPrimary, fontSize = spec.heroDepSp.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                         Text(
-                            " → ${row.arr}",
-                            color = textSecondary,
+                            " ${row.heroArrText}",
+                            color = if (row.isDelayed) lateText else textSecondary,
                             fontSize = spec.heroArrSp.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = if (row.isDelayed) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1,
                             modifier = Modifier.padding(bottom = 2.dp),
                         )
@@ -548,10 +674,10 @@ private fun PreviewHeroCard(
                 Spacer(Modifier.height(1.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "→ ${row.arr}",
-                        color = textSecondary,
+                        row.heroArrText,
+                        color = if (row.isDelayed) lateText else textSecondary,
                         fontSize = spec.heroArrSp.sp,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = if (row.isDelayed) FontWeight.Bold else FontWeight.Medium,
                         maxLines = 1,
                         modifier = Modifier.weight(1f),
                     )
@@ -604,10 +730,10 @@ private fun PreviewSecondaryCard(
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(row.dep, color = textPrimary, fontSize = spec.secondaryDepSp.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                     Text(
-                        "→${row.arr}",
-                        color = textSecondary,
+                        row.wideSecondaryArrText,
+                        color = if (row.isDelayed) lateText else textSecondary,
                         fontSize = spec.secondaryArrSp.sp,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = if (row.isDelayed) FontWeight.Bold else FontWeight.Medium,
                         maxLines = 1,
                         modifier = Modifier.padding(start = 3.dp, bottom = 1.dp),
                     )
@@ -624,10 +750,10 @@ private fun PreviewSecondaryCard(
                         Text(row.dep, color = textPrimary, fontSize = spec.secondaryDepSp.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                         if (spec.isWide) {
                             Text(
-                                " → ${row.arr}",
-                                color = textSecondary,
+                                " ${row.heroArrText}",
+                                color = if (row.isDelayed) lateText else textSecondary,
                                 fontSize = spec.secondaryArrSp.sp,
-                                fontWeight = FontWeight.Medium,
+                                fontWeight = if (row.isDelayed) FontWeight.Bold else FontWeight.Medium,
                                 maxLines = 1,
                                 modifier = Modifier.padding(top = 2.dp),
                             )
@@ -657,10 +783,10 @@ private fun PreviewSecondaryCard(
                     }
                     if (!spec.isWide) {
                         Text(
-                            "→${row.arr}",
-                            color = textSecondary,
+                            row.compactArrText,
+                            color = if (row.isDelayed) lateText else textSecondary,
                             fontSize = if (tightCompact) 11.sp else 12.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = if (row.isDelayed) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1,
                             modifier = Modifier.padding(start = 2.dp),
                         )

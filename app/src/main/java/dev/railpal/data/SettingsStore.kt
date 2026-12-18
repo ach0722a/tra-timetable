@@ -34,6 +34,8 @@ data class AppSettings(
     val workdayDestName: String = "花壇",
     /** 使用者是否在設定頁明確指定過上班日預設路線（true 時優先於自動學習）。 */
     val workdayCustomized: Boolean = false,
+    /** 是否啟用「自動偵測上車（搭乘中模式）」。預設關閉，開啟後僅在開車前後 15 分鐘靠近車站時短暫使用大約位置。 */
+    val autoDetectRiding: Boolean = false,
 ) {
     val workdayDefaultRoute: RouteRef
         get() = RouteRef(workdayOriginId, workdayOriginName, workdayDestId, workdayDestName)
@@ -52,6 +54,8 @@ class SettingsStore(private val context: Context) {
     private val workdayCustomizedKey = booleanPreferencesKey("workday_customized")
     private val lastWidgetDayKey = stringPreferencesKey("last_widget_day_state")
     private val locationPermissionAskedKey = booleanPreferencesKey("location_permission_asked")
+    private val autoDetectRidingKey = booleanPreferencesKey("auto_detect_riding")
+    private val bgLocationPromptedKey = booleanPreferencesKey("bg_location_prompted")
 
     val settings: Flow<AppSettings> = context.settingsStore.data.map {
         AppSettings(
@@ -63,6 +67,7 @@ class SettingsStore(private val context: Context) {
             workdayDestId = it[workdayDestIdKey] ?: TraRepository.DEFAULT_DEST,
             workdayDestName = it[workdayDestNameKey] ?: "花壇",
             workdayCustomized = it[workdayCustomizedKey] ?: false,
+            autoDetectRiding = it[autoDetectRidingKey] ?: false,
         )
     }
 
@@ -98,4 +103,10 @@ class SettingsStore(private val context: Context) {
     suspend fun locationPermissionAsked(): Boolean = context.settingsStore.data.first()[locationPermissionAskedKey] ?: false
 
     suspend fun markLocationPermissionAsked() = context.settingsStore.edit { it[locationPermissionAskedKey] = true }
+
+    suspend fun setAutoDetectRiding(enabled: Boolean) = context.settingsStore.edit { it[autoDetectRidingKey] = enabled }
+
+    suspend fun bgLocationPrompted(): Boolean = context.settingsStore.data.first()[bgLocationPromptedKey] ?: false
+
+    suspend fun markBgLocationPrompted() = context.settingsStore.edit { it[bgLocationPromptedKey] = true }
 }

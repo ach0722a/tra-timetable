@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,16 +21,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.DirectionsTransit
+import androidx.compose.material.icons.filled.EditLocationAlt
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Train
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,6 +53,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import dev.railpal.data.BookingInfo
 import dev.railpal.data.BookingLauncher
 import dev.railpal.data.JourneyOption
 import dev.railpal.data.TraRepository
@@ -52,9 +61,10 @@ import dev.railpal.domain.DelayMerger
 import dev.railpal.domain.EstimatedStop
 import dev.railpal.domain.Leg
 import dev.railpal.domain.TimeParser
+import dev.railpal.domain.TrainEta
 import dev.railpal.domain.TrainLive
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun DetailScreen(
     option: JourneyOption?,
@@ -81,9 +91,20 @@ fun DetailScreen(
     val nowMin = if (isToday) now.hour * 60 + now.minute else null
     val slack = DelayMerger.transferSlack(j, live) { TraRepository.transferOverrides[it] ?: vm.settings.value.minTransfer }
     val favTrains by vm.favoriteTrains.collectAsState()
+    val ridingSession by vm.ridingSession.collectAsState()
+    val ridingProgress by vm.ridingProgress.collectAsState()
     val directLeg = if (j.isDirect) j.legs.first() else null
     val directIsFav = directLeg != null && favTrains.any {
         it.trainNo == directLeg.trip.trainNo && it.originId == directLeg.from.stationId && it.destId == directLeg.to.stationId
+    }
+    var pendingBoardLeg by remember { mutableStateOf<Leg?>(null) }
+    val requestBoardPermission = rememberStartRidingLauncher {
+        pendingBoardLeg?.let { vm.startRiding(it, manual = true) }
+        pendingBoardLeg = null
+    }
+    val onBoardClick: (Leg) -> Unit = { leg ->
+        pendingBoardLeg = leg
+        requestBoardPermission()
     }
 
     Column(modifier) {
@@ -117,6 +138,8 @@ fun DetailScreen(
         )
         LazyColumn(contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
+                val directDelay = directLeg?.let { live[it.trip.trainNo]?.delayMinutes } ?: 0
+                val ridingThisDirect = directLeg != null && ridingSession?.trainNo == directLeg.trip.trainNo
                 Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(20.dp)) {
                     Column(Modifier.fillMaxWidth().padding(16.dp)) {
                         Text(
@@ -128,6 +151,14 @@ fun DetailScreen(
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold,
                         )
+                        if (directDelay > 0) {
+                            Text(
+                                "預計抵達 ${TrainEta.formatEstimatedTime(j.arrival, directDelay)}（晚 $directDelay 分）",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = RailColors.late,
+                            )
+                        }
                         Text(
                             buildString {
                                 append(TimeParser.duration(j.duration))
@@ -136,11 +167,74 @@ fun DetailScreen(
                             },
                             style = MaterialTheme.typography.bodyMedium,
                         )
-                        Spacer(Modifier.height(8.dp))
-                        Button(onClick = { BookingLauncher.open(ctx) }) {
-                            Icon(Icons.AutoMirrored.Filled.OpenInNew, null)
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (BookingLauncher.isOfficialAppInstalled(ctx)) "開啟台鐵e訂通訂票" else "到臺鐵官網訂票")
+                        if (ridingThisDirect && ridingProgress != null) {
+                            val rp = ridingProgress!!
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "搭乘中：${rp.notificationBody}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (directLeg != null) {
+                                if (ridingThisDirect) {
+                                    Button(
+                                        onClick = vm::stopRiding,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = RailColors.late,
+                                            contentColor = androidx.compose.ui.graphics.Color.White,
+                                        ),
+                                    ) {
+                                        Icon(Icons.Filled.StopCircle, null, Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("搭乘中・結束追蹤")
+                                    }
+                                    FilledTonalButton(onClick = vm::openChangeAlightingDialog) {
+                                        Icon(Icons.Filled.EditLocationAlt, null, Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("改下車站")
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = { onBoardClick(directLeg) },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.secondary,
+                                            contentColor = MaterialTheme.colorScheme.onSecondary,
+                                        ),
+                                    ) {
+                                        Icon(Icons.Filled.DirectionsTransit, null, Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("我在這班車上")
+                                    }
+                                }
+                            }
+                            val originName = names[j.legs.first().from.stationId] ?: j.legs.first().from.stationId
+                            val destName = names[j.legs.last().to.stationId] ?: j.legs.last().to.stationId
+                            val bookingDate = state.result?.date ?: now.toLocalDate()
+                            val bookingTrainNo = j.legs.joinToString("/") { it.trip.trainNo }
+                            OutlinedButton(
+                                onClick = {
+                                    BookingLauncher.open(
+                                        ctx,
+                                        BookingInfo(
+                                            trainNo = bookingTrainNo,
+                                            date = bookingDate,
+                                            originName = originName,
+                                            destName = destName,
+                                        ),
+                                    )
+                                },
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (BookingLauncher.isOfficialAppInstalled(ctx)) "台鐵e訂通訂票" else "臺鐵官網訂票")
+                            }
                         }
                     }
                 }
@@ -149,10 +243,14 @@ fun DetailScreen(
                 val legFav = favTrains.any {
                     it.trainNo == leg.trip.trainNo && it.originId == leg.from.stationId && it.destId == leg.to.stationId
                 }
+                val isRidingLeg = ridingSession?.trainNo == leg.trip.trainNo
                 item(key = "leg$i") {
                     LegCard(
                         leg, live[leg.trip.trainNo], names, nowMin,
                         isFavoriteTrain = legFav,
+                        isRiding = isRidingLeg,
+                        showBoardAction = !j.isDirect,
+                        onBoardClick = { if (isRidingLeg) vm.stopRiding() else onBoardClick(leg) },
                         onToggleFavoriteTrain = {
                             vm.toggleFavoriteTrain(
                                 trainNo = leg.trip.trainNo,
@@ -198,6 +296,9 @@ private fun LegCard(
     names: Map<String, String>,
     nowMin: Int?,
     isFavoriteTrain: Boolean,
+    isRiding: Boolean,
+    showBoardAction: Boolean,
+    onBoardClick: () -> Unit,
     onToggleFavoriteTrain: () -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -241,8 +342,20 @@ private fun LegCard(
                     delay = live?.delayMinutes ?: 0,
                 )
             }
-            TextButton(onClick = { expanded = !expanded }) {
-                Text(if (expanded) "只看乘車區間" else "顯示全部 ${est.size} 站")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { expanded = !expanded }) {
+                    Text(if (expanded) "只看乘車區間" else "顯示全部 ${est.size} 站")
+                }
+                Spacer(Modifier.weight(1f))
+                if (showBoardAction) {
+                    TextButton(onClick = onBoardClick) {
+                        Text(
+                            if (isRiding) "搭乘中・結束追蹤" else "我在這班車上",
+                            color = if (isRiding) RailColors.late else MaterialTheme.colorScheme.secondary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
             }
         }
     }
