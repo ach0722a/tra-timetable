@@ -11,18 +11,20 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import dev.railpal.RailPalApp
-import dev.railpal.data.DataSourceException
 import dev.railpal.widget.RouteWidget
 import java.util.concurrent.TimeUnit
 
-/** 每日更新時刻表快取（今天＋明天）。 */
+private val networkOnly = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+
+/**
+ * 每日背景更新今天＋明天的全線時刻表（最低優先順序）。
+ * 第一次安裝不會馬上跑（App 內建定期時刻表，使用者查詢時才用較高優先順序抓當日時刻表）。
+ */
 class DailySyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result = try {
-        RailPalApp.repo(applicationContext).dailySync()
+    override suspend fun doWork(): Result {
+        val ok = RailPalApp.repo(applicationContext).dailySync()
         RouteWidget.updateAll(applicationContext)
-        Result.success()
-    } catch (e: DataSourceException) {
-        if (runAttemptCount < 3) Result.retry() else Result.failure()
+        return if (ok || runAttemptCount >= 3) Result.success() else Result.retry()
     }
 
     companion object {
@@ -30,22 +32,55 @@ class DailySyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
 
         fun schedule(context: Context) {
             val req = PeriodicWorkRequestBuilder<DailySyncWorker>(1, TimeUnit.DAYS)
-                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .setConstraints(networkOnly)
+                .setInitialDelay(6, TimeUnit.HOURS)
                 .build()
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork(NAME, ExistingPeriodicWorkPolicy.KEEP, req)
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(NAME, ExistingPeriodicWorkPolicy.UPDATE, req)
         }
 
         fun runNow(context: Context) {
             WorkManager.getInstance(context).enqueueUniqueWork(
                 "$NAME-now",
                 ExistingWorkPolicy.REPLACE,
-                OneTimeWorkRequestBuilder<DailySyncWorker>().build(),
+                OneTimeWorkRequestBuilder<DailySyncWorker>().setConstraints(networkOnly).build(),
             )
         }
     }
 }
 
-/** Widget 定期刷新（WorkManager 最短 15 分鐘）。 */
+/** 每週背景更新車站與定期時刻表（APK 內建一份，所以第一週不用抓）。 */
+class WeeklySyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result =
+        if (RailPalApp.repo(applicationContext).weeklyStaticSync() || runAttemptCount >= 3) Result.success() else Result.retry()
+
+    companion object {
+        fun schedule(context: Context) {
+            val req = PeriodicWorkRequestBuilder<WeeklySyncWorker>(7, TimeUnit.DAYS)
+                .setConstraints(networkOnly)
+                .setInitialDelay(7, TimeUnit.DAYS)
+                .build()
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork("weekly_static_sync", ExistingPeriodicWorkPolicy.KEEP, req)
+        }
+    }
+}
+
+/** 每月背景更新常用路線的票價（全線票價表打包在 APK）。 */
+class MonthlyFareWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result =
+        if (RailPalApp.repo(applicationContext).monthlyFareSync() || runAttemptCount >= 3) Result.success() else Result.retry()
+
+    companion object {
+        fun schedule(context: Context) {
+            val req = PeriodicWorkRequestBuilder<MonthlyFareWorker>(30, TimeUnit.DAYS)
+                .setConstraints(networkOnly)
+                .setInitialDelay(30, TimeUnit.DAYS)
+                .build()
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork("monthly_fare_sync", ExistingPeriodicWorkPolicy.KEEP, req)
+        }
+    }
+}
+
+/** Widget 定期刷新（WorkManager 最短 15 分鐘）：桌面沒有 Widget 時不會打 API；有的話每次最多 1 次（即時動態）。 */
 class WidgetRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         RouteWidget.updateAll(applicationContext)

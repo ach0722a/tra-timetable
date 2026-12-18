@@ -15,6 +15,14 @@ val localProps = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 val embedKeys = (project.findProperty("tdx.embed") as String?)?.toBoolean() ?: true
+
+// 模擬器實測用（避免和手機搶同一把金鑰的每分鐘 5 次配額），見 docs/TDX-setup.md「開發與測試規則」：
+//   -Ptdx.mock=true        強制使用離線示範資料
+//   -Ptdx.fake=429         假 TDX：所有 API 回 429（不連網）
+//   -Ptdx.fake=replay      假 TDX：回放內建／錄好的資料（不連網），可用 logcat TdxCalls 數呼叫次數
+val forceMock = (project.findProperty("tdx.mock") as String?)?.toBoolean() ?: false
+val fakeMode = (project.findProperty("tdx.fake") as String?)?.trim().orEmpty()
+require(fakeMode in listOf("", "429", "replay")) { "tdx.fake 只能是 429 或 replay" }
 fun secretField(name: String): String {
     val v = if (embedKeys) localProps.getProperty(name, "").trim() else ""
     return "\"" + v.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
@@ -33,9 +41,15 @@ android {
 
         buildConfigField("String", "TDX_CLIENT_ID", secretField("TDX_CLIENT_ID"))
         buildConfigField("String", "TDX_CLIENT_SECRET", secretField("TDX_CLIENT_SECRET"))
+        buildConfigField("boolean", "TDX_FORCE_MOCK", "false")
+        buildConfigField("String", "TDX_FAKE", "\"\"")
     }
 
     buildTypes {
+        debug {
+            buildConfigField("boolean", "TDX_FORCE_MOCK", forceMock.toString())
+            buildConfigField("String", "TDX_FAKE", "\"$fakeMode\"")
+        }
         release {
             isMinifyEnabled = false
         }
@@ -94,4 +108,6 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    // Room 遷移 SQL 在 JVM 上用真的 SQLite 驗證
+    testImplementation("org.xerial:sqlite-jdbc:3.47.1.0")
 }

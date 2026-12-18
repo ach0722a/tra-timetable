@@ -49,6 +49,11 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -99,7 +104,10 @@ fun HomeScreen(
                 titleContentColor = MaterialTheme.colorScheme.onPrimary,
                 actionIconContentColor = MaterialTheme.colorScheme.onPrimary,
             ),
-            actions = { IconButton(onClick = vm::openSettings) { Icon(Icons.Outlined.Settings, "設定") } },
+            actions = {
+                IconButton(onClick = vm::openFavorites) { Icon(Icons.Filled.Favorite, "我的最愛") }
+                IconButton(onClick = vm::openSettings) { Icon(Icons.Outlined.Settings, "設定") }
+            },
         )
         LazyColumn(contentPadding = PaddingValues(16.dp, 12.dp, 16.dp, 32.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (state.sourceReady && state.mock) item { MockBanner(true, Modifier.fillMaxWidth()) }
@@ -116,17 +124,13 @@ fun HomeScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val now = TraRepository.now()
                     val minutes = state.timeMinutes ?: (now.hour * 60 + now.minute)
-                    FilledTonalButton(
-                        onClick = { showDate = true },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(2.4f).height(52.dp),
-                    ) {
+                    CardButton(onClick = { showDate = true }, modifier = Modifier.weight(2.4f).height(52.dp)) {
                         Text(
                             state.date.format(MainViewModel.dateTimeFmt) + "  " + TimeParser.format(minutes),
                             fontSize = 18.sp, fontWeight = FontWeight.Medium,
                         )
                     }
-                    FilledTonalButton(onClick = vm::setNow, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f).height(52.dp)) {
+                    CardButton(onClick = vm::setNow, modifier = Modifier.weight(1f).height(52.dp)) {
                         Text("現在", fontSize = 16.sp)
                     }
                 }
@@ -151,7 +155,7 @@ fun HomeScreen(
                         Text("查詢", fontSize = 20.sp, fontWeight = FontWeight.Bold)
                     }
                 }
-                state.error?.let { ErrorBox(it, onRetry = { vm.reloadSource() }) }
+                state.error?.let { SoftHint(it) }
             }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -162,13 +166,18 @@ fun HomeScreen(
             }
 
             if (state.pinned.isNotEmpty()) {
-                item { SectionTitle("常用路線", Icons.Filled.Bookmark) }
-                items(state.pinned, key = { "p" + it.route.id }) { p ->
-                    PinnedCard(p, state, onClick = { vm.searchRoute(p.route.originId, p.route.destId) }, onUnpin = { vm.togglePin(p.route) })
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SectionTitle("我的最愛", Icons.Filled.Favorite, Modifier.weight(1f))
+                        TextButton(onClick = vm::openFavorites) { Text("管理") }
+                    }
+                }
+                items(state.pinned, key = { "p" + it.route.favoriteId + it.route.originId + it.route.destId }) { p ->
+                    FavoriteCard(p, state, onClick = { vm.searchRoute(p.route.originId, p.route.destId) })
                 }
             }
 
-            val recent = history.filter { !it.pinned }
+            val recent = history
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     SectionTitle("搜尋歷史（${recent.size}）", Icons.Outlined.History, Modifier.weight(1f))
@@ -179,28 +188,33 @@ fun HomeScreen(
                 item { Text("查過的路線會留在這裡（保留最近 100 筆）。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             items(recent, key = { "h" + it.id }) { h ->
-                HistoryRow(h, onClick = { vm.searchRoute(h.originId, h.destId) }, onPin = { vm.togglePin(h) }, onDelete = { vm.deleteHistory(h) })
+                HistoryRow(h, onClick = { vm.searchRoute(h.originId, h.destId) }, onDelete = { vm.deleteHistory(h) })
             }
         }
     }
 
     picking?.let { p ->
+        val favStations by vm.favoriteStations.collectAsState()
         StationPicker(
-            title = when (p) {
-                Picking.ORIGIN -> "選擇出發站"
-                Picking.DEST -> "選擇抵達站"
-                Picking.BOARD -> "查詢車站看板"
-            },
             stations = state.stations,
-            onPick = {
-                when (p) {
-                    Picking.ORIGIN -> vm.setOrigin(it)
-                    Picking.DEST -> vm.setDest(it)
-                    Picking.BOARD -> vm.openBoard(it)
-                }
+            favoriteIds = favStations.map { it.stationId },
+            origin = state.origin,
+            dest = state.dest,
+            startWithDest = p == Picking.DEST,
+            onConfirm = { o, d ->
+                o?.let(vm::setOrigin)
+                d?.let(vm::setDest)
                 picking = null
             },
             onDismiss = { picking = null },
+            onToggleFavorite = vm::toggleFavoriteStation,
+            onReorderFavorites = vm::reorderFavoriteStations,
+            single = p == Picking.BOARD,
+            title = if (p == Picking.BOARD) "查詢車站看板" else "選擇車站",
+            onPickSingle = {
+                vm.openBoard(it)
+                picking = null
+            },
         )
     }
     if (showDate) {
@@ -258,8 +272,9 @@ private fun StationButton(label: String, name: String?, modifier: Modifier, onCl
         Spacer(Modifier.height(4.dp))
         Surface(
             onClick = onClick,
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(12.dp),
             color = MaterialTheme.colorScheme.primaryContainer,
+            shadowElevation = 2.dp,
             modifier = Modifier.fillMaxWidth().height(76.dp),
         ) {
             Box(contentAlignment = Alignment.Center) {
@@ -275,9 +290,24 @@ private fun StationButton(label: String, name: String?, modifier: Modifier, onCl
     }
 }
 
+/** 淺灰卡片按鈕：黑字、輕微陰影（日期、現在、三個切換）。 */
+@Composable
+private fun CardButton(onClick: () -> Unit, modifier: Modifier, content: @Composable () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        shadowElevation = 2.dp,
+        modifier = modifier,
+    ) {
+        Box(contentAlignment = Alignment.Center) { content() }
+    }
+}
+
 @Composable
 private fun ToggleButton(text: String, modifier: Modifier, onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick, shape = RoundedCornerShape(12.dp), modifier = modifier.height(48.dp), contentPadding = PaddingValues(4.dp)) {
+    CardButton(onClick = onClick, modifier = modifier.height(48.dp)) {
         Text(text, fontSize = 15.sp, maxLines = 1)
     }
 }
@@ -289,13 +319,27 @@ private fun QuickButton(text: String, icon: ImageVector, modifier: Modifier, onC
         shape = RoundedCornerShape(12.dp),
         modifier = modifier.height(64.dp),
         contentPadding = PaddingValues(4.dp),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+        // 次要按鈕：白底、青綠框、青綠字
+        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White, contentColor = MaterialTheme.colorScheme.secondary),
+        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.secondary),
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(icon, null, Modifier.size(20.dp))
             Text(text, fontSize = 14.sp, maxLines = 1)
         }
     }
+}
+
+/** 不擋操作的小提示（例如「即時資料稍後更新」），取代原本的紅色錯誤條。 */
+@Composable
+fun SoftHint(message: String, modifier: Modifier = Modifier) {
+    Text(
+        message,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier.fillMaxWidth().padding(top = 6.dp),
+        textAlign = TextAlign.Center,
+    )
 }
 
 @Composable
@@ -317,32 +361,40 @@ private fun SectionTitle(text: String, icon: ImageVector, modifier: Modifier = M
     }
 }
 
+/** 我的最愛卡片：下一班（車種、車次、出發 → 抵達）與誤點狀態，全部用本機的全線時刻與即時資料計算。 */
 @Composable
-private fun PinnedCard(p: PinnedSummary, state: UiState, onClick: () -> Unit, onUnpin: () -> Unit) {
-    ElevatedCard(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
-        Column(Modifier.padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 12.dp)) {
+private fun FavoriteCard(p: PinnedSummary, state: UiState, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = Color.White,
+        shadowElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "${p.route.originName} → ${p.route.destName}",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = onUnpin) { Icon(Icons.Filled.Bookmark, "取消常用", tint = MaterialTheme.colorScheme.secondary) }
+                Icon(Icons.Filled.Favorite, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.secondary)
+                Spacer(Modifier.width(6.dp))
+                Text(p.route.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                if (p.general && p.next.isNotEmpty()) {
+                    Text("定期時刻", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             if (p.next.isEmpty()) {
-                Text("今日已無班次", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(p.emptyText, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
             }
             p.next.forEachIndexed { i, o ->
                 val first = o.journey.legs.first()
-                Row(Modifier.padding(top = 4.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TrainBadge(first.trip)
+                    Spacer(Modifier.width(6.dp))
+                    Text(first.trip.trainNo, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.width(10.dp))
                     Text(
                         "${TimeParser.format(o.journey.departure)} → ${TimeParser.format(o.journey.arrival)}",
                         style = if (i == 0) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge,
                         fontWeight = if (i == 0) FontWeight.Bold else FontWeight.Normal,
                     )
-                    Spacer(Modifier.width(8.dp))
-                    TrainBadge(first.trip)
                     if (!o.journey.isDirect) Text(" 轉乘", style = MaterialTheme.typography.labelMedium)
                     Box(Modifier.weight(1f))
                     DelayChip(state.live?.trains?.get(first.trip.trainNo))
@@ -353,14 +405,16 @@ private fun PinnedCard(p: PinnedSummary, state: UiState, onClick: () -> Unit, on
 }
 
 @Composable
-private fun HistoryRow(h: HistoryEntity, onClick: () -> Unit, onPin: () -> Unit, onDelete: () -> Unit) {
+private fun HistoryRow(h: HistoryEntity, onClick: () -> Unit, onDelete: () -> Unit) {
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.History, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.width(10.dp))
             Text(
                 "${h.originName} → ${h.destName}",
                 style = MaterialTheme.typography.titleMedium,
@@ -369,8 +423,7 @@ private fun HistoryRow(h: HistoryEntity, onClick: () -> Unit, onPin: () -> Unit,
                 modifier = Modifier.weight(1f),
             )
             Text("${h.useCount} 次", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End)
-            IconButton(onClick = onPin) { Icon(Icons.Outlined.BookmarkBorder, "加入常用路線") }
-            IconButton(onClick = onDelete) { Icon(Icons.Outlined.Close, "刪除") }
+            IconButton(onClick = onDelete) { Icon(Icons.Outlined.Delete, "刪除這筆搜尋紀錄") }
         }
     }
 }

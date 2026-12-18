@@ -34,6 +34,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +51,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.railpal.data.JourneyOption
+import dev.railpal.data.TimetableKind
 import dev.railpal.data.TraRepository
 import dev.railpal.data.db.HistoryEntity
 import dev.railpal.domain.TimeParser
@@ -93,7 +97,8 @@ fun ResultsScreen(
 ) {
     val res = state.result ?: return
     val names = state.stations.associate { it.id to it.name }
-    val pinned = history.any { it.originId == res.originId && it.destId == res.destId && it.pinned }
+    val favs by vm.favorites.collectAsState()
+    val favorite = favs.any { it.originId == res.originId && it.destId == res.destId }
     val list = state.filtered
     val live = state.live?.trains.orEmpty()
     val now = TraRepository.now()
@@ -136,15 +141,26 @@ fun ResultsScreen(
                 navigationIcon = { IconButton(onClick = vm::goHome) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") } },
                 actions = {
                     IconButton(onClick = vm::openMap) { Icon(Icons.Outlined.Map, "即時地圖") }
-                    IconButton(onClick = vm::pinCurrent) {
-                        Icon(if (pinned) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder, "加入常用路線")
+                    IconButton(onClick = vm::toggleFavoriteCurrent) {
+                        Icon(
+                            if (favorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                            if (favorite) "從我的最愛移除" else "加入我的最愛",
+                        )
                     }
                     IconButton(onClick = { showFilter = true }) { Icon(Icons.Default.FilterList, "篩選") }
                 },
             )
             if (state.sourceReady && state.mock) MockBanner(true, Modifier.fillMaxWidth().padding(8.dp))
+            if (res.kind == TimetableKind.GENERAL) {
+                Text(
+                    "目前顯示定期時刻表，當日時刻表更新中",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
             state.live?.error?.let {
-                Text("即時資料：$it", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             }
             if (state.transferMode == TransferMode.DIRECT && state.showingTransfers) {
                 Text(

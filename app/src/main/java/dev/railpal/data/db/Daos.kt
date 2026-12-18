@@ -1,5 +1,7 @@
 package dev.railpal.data.db
 
+import dev.railpal.data.FavoriteStationStore
+import dev.railpal.data.FavoriteStore
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -76,6 +78,9 @@ interface HistoryDao {
     @Query("DELETE FROM history WHERE id = :id")
     suspend fun delete(id: Long)
 
+    @Query("DELETE FROM history")
+    suspend fun deleteAll()
+
     @Query("SELECT COUNT(*) FROM history WHERE pinned = 0")
     suspend fun unpinnedCount(): Int
 
@@ -99,4 +104,40 @@ interface HistoryDao {
         )
         trimUnpinned(keep)
     }
+}
+
+@Dao
+interface FavoriteDao : FavoriteStore {
+    @Query("SELECT * FROM favorites ORDER BY sortOrder, id")
+    fun observeAll(): Flow<List<FavoriteEntity>>
+
+    @Query("SELECT * FROM favorites ORDER BY sortOrder, id")
+    override suspend fun all(): List<FavoriteEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    override suspend fun insert(f: FavoriteEntity): Long
+
+    @Query("DELETE FROM favorites WHERE id = :id")
+    override suspend fun deleteById(id: Long)
+
+    @Query("UPDATE favorites SET sortOrder = :order WHERE id = :id")
+    override suspend fun updateOrder(id: Long, order: Int)
+}
+
+@Dao
+interface FavoriteStationDao : FavoriteStationStore {
+    @Query("SELECT * FROM favorite_stations ORDER BY sortOrder, stationId")
+    fun observeAll(): Flow<List<FavoriteStationEntity>>
+
+    @Query("SELECT * FROM favorite_stations ORDER BY sortOrder, stationId")
+    override suspend fun all(): List<FavoriteStationEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    override suspend fun insert(f: FavoriteStationEntity)
+
+    @Query("DELETE FROM favorite_stations WHERE stationId = :stationId")
+    override suspend fun delete(stationId: String)
+
+    @Query("UPDATE favorite_stations SET sortOrder = :order WHERE stationId = :stationId")
+    override suspend fun updateOrder(stationId: String, order: Int)
 }

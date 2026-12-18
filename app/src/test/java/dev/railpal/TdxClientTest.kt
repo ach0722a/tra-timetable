@@ -1,10 +1,12 @@
 package dev.railpal
 
 import dev.railpal.data.DataSourceException
+import dev.railpal.data.Priority
 import dev.railpal.data.RateLimitedException
-import dev.railpal.data.tdx.RateLimiter
+import dev.railpal.data.RequestQueue
 import dev.railpal.data.tdx.TdxCredentials
 import dev.railpal.data.tdx.TdxDataSource
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
@@ -31,6 +33,8 @@ class TdxClientTest {
     private val revoked = HashSet<String>()
     private var apiStatus = 200
     private var tokenStatus = 200
+    /** 接下來幾次 API 呼叫要回 429。 */
+    private val api429Left = AtomicInteger()
 
     private val secret = "SUPER-SECRET-VALUE"
     private val stationsBody = """{"Stations":[{"StationID":"1000","StationName":{"Zh_tw":"臺北","En":"Taipei"},"StationAddress":"100230臺北市中正區","StationPosition":{"PositionLat":25.04,"PositionLon":121.51}}]}"""
@@ -52,6 +56,7 @@ class TdxClientTest {
                     apiCalls.incrementAndGet()
                     val auth = request.getHeader("Authorization").orEmpty()
                     when {
+                        api429Left.getAndUpdate { maxOf(0, it - 1) } > 0 -> MockResponse().setResponseCode(429)
                         apiStatus != 200 -> MockResponse().setResponseCode(apiStatus).setBody("boom $secret")
                         auth.removePrefix("Bearer ") in revoked -> MockResponse().setResponseCode(401)
                         else -> MockResponse().setBody(stationsBody)
@@ -64,14 +69,15 @@ class TdxClientTest {
 
     @After fun tearDown() = server.shutdown()
 
-    private fun source(cred: TdxCredentials? = TdxCredentials("id", secret), limiter: RateLimiter = RateLimiter(100, 60_000, 0)) =
+    /** 預設佇列：額度很大、429 不重試（個別測試再換）。 */
+    private fun source(cred: TdxCredentials? = TdxCredentials("id", secret), queue: RequestQueue = RequestQueue(100, 60_000, emptyList())) =
         TdxDataSource(
             credentials = { cred },
             client = OkHttpClient(),
             baseUrl = server.url("/api/").toString(),
             tokenUrl = server.url("/token").toString(),
             clock = { now },
-            limiter = limiter,
+            queue = queue,
         )
 
     @Test fun tokenIsCachedAcrossCalls() = runTest {
@@ -180,82 +186,59 @@ class TdxClientTest {
         assertFalse(TdxCredentials("id", secret).toString().contains("id"))
     }
 
-    @Test fun rateLimiterWaitsThenThrowsWhenWaitTooLong() = runTest {
-        var clock = 0L
-        val sleeps = ArrayList<Long>()
-        val limiter = RateLimiter(maxCalls = 2, window = 60_000, maxWait = 30_000, clock = { clock }, sleeper = { sleeps += it; clock += it })
-        limiter.acquire()
-        clock = 40_000
-        limiter.acquire()
-        limiter.acquire() // 要等第一次呼叫滿 60 秒 → 等 20 秒
-        assertEquals(listOf(20_000L), sleeps)
-        // 現在視窗內有 40s、60s 兩次；再呼叫需等 40 秒 > 30 秒上限
-        try {
-            limiter.acquire()
-            fail()
-        } catch (e: DataSourceException) {
-            assertTrue(e.message!!.contains("上限"))
-        }
+    @Test fun requestsAskForGzip() = runTest {
+        // 用正式的 client 設定（OkHttp 自動加 gzip 並透明解壓）
+        val src = TdxDataSource(
+            credentials = { TdxCredentials("id", secret) },
+            client = TdxDataSource.defaultClient,
+            baseUrl = server.url("/api/").toString(),
+            tokenUrl = server.url("/token").toString(),
+            clock = { now },
+            queue = RequestQueue(100, 60_000, emptyList()),
+        )
+        src.stations()
+        server.takeRequest() // token
+        val api = server.takeRequest()
+        assertEquals("gzip", api.getHeader("Accept-Encoding"))
     }
 
-    @Test fun sourceRespectsLimiter() = runTest {
-        val src = source(limiter = RateLimiter(2, 60_000, 0, clock = { now }))
-        src.stations()
-        src.stations()
-        try {
-            src.stations()
-            fail()
-        } catch (e: DataSourceException) {
-            assertTrue(e.message!!.contains("上限"))
-        }
-        assertEquals(2, apiCalls.get())
-    }
-
-    @Test fun rateLimitErrorsAreRetryable() = runTest {
-        // 本機限流器排不到 → RateLimitedException
-        val src = source(limiter = RateLimiter(1, 60_000, 0, clock = { now }))
-        src.stations()
-        try {
-            src.stations()
-            fail()
-        } catch (e: RateLimitedException) {
-            assertTrue(e.message!!.contains("上限"))
-        }
-        // 伺服器回 429 → 也是 RateLimitedException
+    @Test fun server429IsRateLimitedWithoutSecret() = runTest {
         apiStatus = 429
         try {
             source().stations()
             fail()
         } catch (e: RateLimitedException) {
+            assertTrue(e.message!!.contains("上限"))
             assertFalse(e.message!!.contains(secret))
         }
     }
 
-    @Test fun limiterWaitLimitCanBeExtendedForQueuedCalls() = runTest {
-        var clock = 0L
-        val sleeps = ArrayList<Long>()
-        val limiter = RateLimiter(maxCalls = 1, window = 60_000, maxWait = 20_000, clock = { clock }, sleeper = { sleeps += it; clock += it })
-        limiter.acquire()
-        clock = 5_000
+    @Test fun queueRetries429AfterBackoff() = runTest {
+        api429Left.set(1)
+        val queue = RequestQueue(5, 60_000, listOf(15_000, 30_000), clock = { testScheduler.currentTime })
+        // 第一次 429 → 佇列暫停 15 秒後重送，呼叫端拿到正常結果
+        assertEquals("臺北", source(queue = queue).stations(Priority.TIMETABLE).single().name)
+        assertEquals(2, apiCalls.get())
+        assertTrue(testScheduler.currentTime >= 15_000)
+    }
+
+    @Test fun queueGivesUpAfterBackoffExhausted() = runTest {
+        apiStatus = 429
+        val queue = RequestQueue(5, 60_000, listOf(15_000), clock = { testScheduler.currentTime })
         try {
-            limiter.acquire() // 要等 55 秒 > 預設 20 秒
+            source(queue = queue).stations()
             fail()
         } catch (e: RateLimitedException) {
         }
-        limiter.acquire(TdxDataSource.FARE_MAX_WAIT_MS) // 票價願意排隊：等到下一個視窗
-        assertEquals(listOf(55_000L), sleeps)
+        assertEquals(2, apiCalls.get())
     }
 
-    @Test fun faresQueueBehindLimiterInsteadOfFailing() = runTest {
-        var clock = 0L
-        val sleeps = ArrayList<Long>()
-        val limiter = RateLimiter(maxCalls = 2, window = 60_000, maxWait = 0, clock = { clock }, sleeper = { sleeps += it; clock += it })
-        val src = source(limiter = limiter)
-        src.stations()
-        src.stations()
-        // stationsBody 不是票價格式，結果為空 map；重點是沒有丟出限流錯誤，而是等了下一個視窗
-        src.fares("1210", "3370")
-        assertEquals(listOf(60_000L), sleeps)
-        assertEquals(3, apiCalls.get())
+    @Test fun sameRequestIsSentOnceForConcurrentCallers() = runTest {
+        val queue = RequestQueue(5, 60_000, emptyList(), clock = { testScheduler.currentTime })
+        val src = source(queue = queue)
+        val a = async { src.stations() }
+        val b = async { src.stations() }
+        assertEquals(a.await(), b.await())
+        assertEquals(1, apiCalls.get())
     }
 }

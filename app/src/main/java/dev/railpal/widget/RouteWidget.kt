@@ -39,12 +39,20 @@ import androidx.glance.unit.ColorProvider
 import dev.railpal.R
 import dev.railpal.RailPalApp
 import dev.railpal.data.DataSourceException
+import dev.railpal.ui.PinnedSummary
 import dev.railpal.data.TraRepository
 import dev.railpal.domain.TimeParser
 import dev.railpal.ui.MainActivity
 
 data class WidgetRow(val dep: String, val arr: String, val train: String, val delay: Int?, val transfer: Boolean)
-data class WidgetRoute(val originId: String, val destId: String, val title: String, val rows: List<WidgetRow>)
+data class WidgetRoute(
+    val originId: String,
+    val destId: String,
+    val title: String,
+    val rows: List<WidgetRow>,
+    /** 沒有班次時的文字：只有當日時刻表確定沒車才是「今日已無班次」，否則「載入中…」／「稍後重試」。 */
+    val emptyText: String = "載入中…",
+)
 data class WidgetState(val routes: List<WidgetRoute>, val updated: String, val mock: Boolean, val error: String?)
 
 class RouteWidget : GlanceAppWidget() {
@@ -64,10 +72,10 @@ class RouteWidget : GlanceAppWidget() {
             val mock = repo.isMock()
             WidgetState(
                 routes = routes.map { r ->
-                    val opts = repo.upcoming(r.originId, r.destId, 3, live)
+                    val up = repo.upcoming(r.originId, r.destId, 3, live)
                     WidgetRoute(
-                        r.originId, r.destId, "${r.originName} → ${r.destName}",
-                        opts.map { o ->
+                        r.originId, r.destId, r.title,
+                        up.options.map { o ->
                             val first = o.journey.legs.first()
                             WidgetRow(
                                 dep = TimeParser.format(o.journey.departure),
@@ -77,6 +85,7 @@ class RouteWidget : GlanceAppWidget() {
                                 transfer = !o.journey.isDirect,
                             )
                         },
+                        emptyText = PinnedSummary(r, up).emptyText,
                     )
                 },
                 updated = updated,
@@ -89,12 +98,13 @@ class RouteWidget : GlanceAppWidget() {
     }
 
     companion object {
-        private val bg = Color(0xFF1B2242)
-        private val fg = Color(0xFFF1F2FA)
-        private val sub = Color(0xFFB4BCE6)
-        private val accent = Color(0xFFFFB547)
-        private val ok = Color(0xFF7FD8A6)
-        private val late = Color(0xFFFF8A7A)
+        // 與 App 相同的淺色青綠配色（文字色在白底對比度皆 ≥ 4.5:1）
+        private val bg = Color(0xFFF7F9FA)
+        private val fg = Color(0xFF1F2933)
+        private val sub = Color(0xFF5B6670)
+        private val accent = Color(0xFF0B7285)
+        private val ok = Color(0xFF1A7A4A)
+        private val late = Color(0xFFC62828)
 
         fun shortType(t: String) = t.substringBefore("(")
 
@@ -123,7 +133,7 @@ class RouteWidget : GlanceAppWidget() {
             Spacer(GlanceModifier.height(6.dp))
             if (s.routes.isEmpty()) {
                 Text(
-                    s.error ?: "在 App 裡釘選常用路線，這裡就會顯示接下來的班次。",
+                    s.error ?: "在 App 裡把路線加入我的最愛，這裡就會顯示接下來的班次。",
                     style = TextStyle(color = ColorProvider(fg), fontSize = 13.sp),
                     modifier = GlanceModifier.clickable(actionStartActivity<MainActivity>()),
                 )
@@ -142,7 +152,7 @@ class RouteWidget : GlanceAppWidget() {
         Column(modifier = GlanceModifier.fillMaxWidth().padding(vertical = 4.dp).clickable(open)) {
             Text(r.title, style = TextStyle(color = ColorProvider(fg), fontSize = 14.sp, fontWeight = FontWeight.Bold))
             if (r.rows.isEmpty()) {
-                Text("今日已無班次", style = TextStyle(color = ColorProvider(sub), fontSize = 12.sp))
+                Text(r.emptyText, style = TextStyle(color = ColorProvider(sub), fontSize = 12.sp))
             }
             r.rows.forEach { row ->
                 Row(modifier = GlanceModifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -159,8 +169,7 @@ class RouteWidget : GlanceAppWidget() {
                     val d = row.delay
                     Text(
                         when {
-                            d == null -> "—"
-                            d <= 0 -> "準點"
+                            d == null || d <= 0 -> "準點"
                             else -> "晚${d}分"
                         },
                         style = TextStyle(

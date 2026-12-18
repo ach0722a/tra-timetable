@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.Context
 import dev.railpal.data.TraRepository
 import dev.railpal.work.DailySyncWorker
+import dev.railpal.work.MonthlyFareWorker
+import dev.railpal.work.WeeklySyncWorker
 import dev.railpal.work.WidgetRefreshWorker
 
 class RailPalApp : Application() {
@@ -12,6 +14,8 @@ class RailPalApp : Application() {
     override fun onCreate() {
         super.onCreate()
         DailySyncWorker.schedule(this)
+        WeeklySyncWorker.schedule(this)
+        MonthlyFareWorker.schedule(this)
         WidgetRefreshWorker.schedule(this)
     }
 

@@ -91,3 +91,21 @@ data class HistoryEntity(
     val lastUsed: Long,
     val useCount: Int = 1,
 )
+
+/** 我的最愛（路線），依 [sortOrder] 排序。v4 起取代 history.pinned（由 MIGRATION_3_4 搬移）。 */
+@Entity(tableName = "favorites", indices = [Index(value = ["originId", "destId"], unique = true)])
+data class FavoriteEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val originId: String,
+    val originName: String,
+    val destId: String,
+    val destName: String,
+    val sortOrder: Int,
+)
+
+/** 常用車站（選站畫面「★ 常用」分類），依 [sortOrder] 排序。v4 新增。 */
+@Entity(tableName = "favorite_stations")
+data class FavoriteStationEntity(
+    @PrimaryKey val stationId: String,
+    val sortOrder: Int,
+)

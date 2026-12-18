@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.railpal.domain.TrainLive
+import dev.railpal.domain.delayText
 import dev.railpal.domain.Trip
 
 @Composable
@@ -42,12 +43,13 @@ fun TrainBadge(trip: Trip, modifier: Modifier = Modifier) {
     }
 }
 
+/** 誤點狀態小標籤。沒有即時資料（還沒開出、沒有誤點通報）時顯示「準點」。 */
 @Composable
 fun DelayChip(live: TrainLive?, modifier: Modifier = Modifier) {
-    if (live == null) return
-    val c = RailColors.delay(live.delayMinutes)
+    val minutes = live?.delayMinutes ?: 0
+    val c = RailColors.delay(minutes)
     Text(
-        live.delayText,
+        delayText(minutes),
         color = c,
         fontSize = 12.sp,
         fontWeight = FontWeight.Bold,

@@ -1,18 +1,21 @@
 package dev.railpal.data.tdx
 
 import dev.railpal.data.DataSourceException
+import dev.railpal.data.GeneralTimetable
+import dev.railpal.data.Priority
 import dev.railpal.data.RateLimitedException
+import dev.railpal.data.RequestQueue
 import dev.railpal.data.TraDataSource
 import dev.railpal.domain.FareClass
 import dev.railpal.domain.LiveEntry
 import dev.railpal.domain.Station
 import dev.railpal.domain.Trip
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
@@ -30,32 +33,28 @@ data class TdxCredentials(val clientId: String, val clientSecret: String) {
 class TdxHttpException(val code: Int, message: String) : DataSourceException(message)
 
 /**
- * 滑動視窗限流：[window] 毫秒內最多 [maxCalls] 次。超過時等待，但最多等 [maxWait] 毫秒，否則丟出錯誤。
- * TDX 一般會員實測為每分鐘 5 次（回應標頭 X-RateLimit-Limit-Minute: 5）。
+ * 計算實際送出的 TDX API 呼叫（不含取 token），依端點分類。只記數字，不記網址參數或回應內容。
+ * 用於驗收「每分鐘遠低於 5 次」與除錯畫面；logcat 標籤 TdxCalls。
  */
-class RateLimiter(
-    private val maxCalls: Int,
-    private val window: Long,
-    private val maxWait: Long,
-    private val clock: () -> Long = System::currentTimeMillis,
-    private val sleeper: suspend (Long) -> Unit = { delay(it) },
-) {
-    private val lock = Mutex()
-    private val stamps = ArrayDeque<Long>()
+object TdxCallCounter : Interceptor {
+    private val counts = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
+    @Volatile var log: (String) -> Unit = {}
 
-    /** [waitLimit] 可覆寫預設的最長等待（例如票價願意排隊等下一個視窗）。 */
-    suspend fun acquire(waitLimit: Long = maxWait) = lock.withLock {
-        var now = clock()
-        while (stamps.isNotEmpty() && now - stamps.first() >= window) stamps.removeFirst()
-        if (stamps.size >= maxCalls) {
-            val wait = window - (now - stamps.first())
-            if (wait > waitLimit) throw RateLimitedException("TDX 呼叫次數已達上限（每分鐘 $maxCalls 次），請稍後再試")
-            sleeper(wait)
-            now = clock()
-            while (stamps.isNotEmpty() && now - stamps.first() >= window) stamps.removeFirst()
+    fun category(path: String): String = path.substringAfter("/Rail/TRA/", path).substringBefore('/').substringBefore('?')
+
+    override fun intercept(chain: Interceptor.Chain): okhttp3.Response {
+        val path = chain.request().url.encodedPath
+        if ("/Rail/TRA/" in path) {
+            val cat = category(path)
+            val n = counts.getOrPut(cat) { java.util.concurrent.atomic.AtomicInteger() }.incrementAndGet()
+            log("call $cat #$n total=${total()}")
         }
-        stamps.addLast(now)
+        return chain.proceed(chain.request())
     }
+
+    fun total(): Int = counts.values.sumOf { it.get() }
+    fun snapshot(): Map<String, Int> = counts.mapValues { it.value.get() }.toSortedMap()
+    fun reset() = counts.clear()
 }
 
 /**
@@ -69,7 +68,7 @@ class TdxDataSource(
     private val baseUrl: String = BASE_URL,
     private val tokenUrl: String = TOKEN_URL,
     private val clock: () -> Long = System::currentTimeMillis,
-    private val limiter: RateLimiter = RateLimiter(maxCalls = 5, window = 60_000, maxWait = 20_000),
+    private val queue: RequestQueue = RequestQueue(),
 ) : TraDataSource {
     override val sourceId: String = "tdx"
 
@@ -80,17 +79,24 @@ class TdxDataSource(
     /** 目前快取的 token 是否有效（測試用，不回傳 token 本身）。 */
     val hasValidToken: Boolean get() = token != null && clock() < tokenExpiry
 
-    override suspend fun stations(): List<Station> =
-        TdxMapper.stations(get("Station?\$format=JSON"))
+    override suspend fun stations(priority: Priority): List<Station> =
+        get("Station?\$format=JSON", priority) { TdxMapper.stations(it) }
 
-    override suspend fun timetable(date: LocalDate): List<Trip> =
-        TdxMapper.timetable(get("DailyTrainTimetable/TrainDate/$date?\$format=JSON"))
+    override suspend fun timetable(date: LocalDate, priority: Priority): List<Trip> =
+        get("DailyTrainTimetable/TrainDate/$date?\$format=JSON", priority) { TdxMapper.timetable(it) }
 
-    override suspend fun liveBoard(): List<LiveEntry> =
-        TdxMapper.liveBoard(get("TrainLiveBoard?\$format=JSON"))
+    override suspend fun liveBoard(priority: Priority): List<LiveEntry> =
+        get("TrainLiveBoard?\$format=JSON", priority) { TdxMapper.liveBoard(it) }
 
-    override suspend fun fares(originId: String, destId: String): Map<FareClass, Int> =
-        TdxMapper.fares(get("ODFare/$originId/to/$destId?\$format=JSON", waitLimit = FARE_MAX_WAIT_MS))
+    override suspend fun fares(originId: String, destId: String, priority: Priority): Map<FareClass, Int> =
+        get("ODFare/$originId/to/$destId?\$format=JSON", priority) { TdxMapper.fares(it) }
+
+    override suspend fun generalTimetable(priority: Priority): GeneralTimetable =
+        get("GeneralTrainTimetable?\$format=JSON", priority) { TdxMapper.generalTimetable(it) }
+
+    /** 原始回應（背景更新定期時刻表時直接存檔，下次啟動用同一個解析器讀）。 */
+    suspend fun generalTimetableRaw(priority: Priority = Priority.BACKGROUND): String =
+        get("GeneralTrainTimetable?\$format=JSON", priority) { it }
 
     fun invalidateToken() {
         token = null
@@ -123,22 +129,27 @@ class TdxDataSource(
         t.accessToken
     }
 
-    private suspend fun get(path: String, waitLimit: Long? = null): String {
-        if (waitLimit != null) limiter.acquire(waitLimit) else limiter.acquire()
-        try {
-            return execute(apiRequest(path, accessToken()))
-        } catch (e: TdxHttpException) {
-            if (e.code != 401) throw friendly(e)
+    /**
+     * 所有 API 呼叫都進同一個優先佇列（相同路徑同時只送一次）。
+     * 429 → [RateLimitedException]，由佇列延後重試；401 → 重新取 token 再試一次。
+     * 回應在佇列裡就解析好，同時在等同一份資料的呼叫端共用結果。
+     */
+    private suspend fun <T> get(path: String, priority: Priority, parse: (String) -> T): T =
+        queue.submit(path, priority) {
+            val body = try {
+                execute(apiRequest(path, accessToken()))
+            } catch (e: TdxHttpException) {
+                if (e.code != 401) throw friendly(e)
+                // 401：token 可能被撤銷或過期，重新取得後只重試一次
+                tokenLock.withLock { invalidateToken() }
+                try {
+                    execute(apiRequest(path, accessToken()))
+                } catch (e2: TdxHttpException) {
+                    throw friendly(e2)
+                }
+            }
+            withContext(Dispatchers.Default) { parse(body) }
         }
-        // 401：token 可能被撤銷或過期，重新取得後只重試一次
-        tokenLock.withLock { invalidateToken() }
-        if (waitLimit != null) limiter.acquire(waitLimit) else limiter.acquire()
-        return try {
-            execute(apiRequest(path, accessToken()))
-        } catch (e: TdxHttpException) {
-            throw friendly(e)
-        }
-    }
 
     private fun apiRequest(path: String, bearer: String) = Request.Builder()
         .url(baseUrl + path)
@@ -174,11 +185,14 @@ class TdxDataSource(
         /** token 到期前 10 分鐘就視為過期，避免邊界時間失效。 */
         const val TOKEN_MARGIN_MS = 10 * 60 * 1000L
 
-        /** 票價不急：願意在本機限流器排隊等到下一個一分鐘視窗。 */
-        const val FARE_MAX_WAIT_MS = 65_000L
 
+        /**
+         * OkHttp 預設會自動加上 Accept-Encoding: gzip 並透明解壓（自己加這個標頭反而會關掉自動解壓）。
+         * 測試 TdxClientTest.requestsAskForGzip 會檢查送出的請求確實帶有這個標頭。
+         */
         val defaultClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
+                .addInterceptor(TdxCallCounter)
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(60, TimeUnit.SECONDS)
                 .build()

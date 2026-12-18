@@ -10,9 +10,22 @@ import dev.railpal.data.BoardEntry
 import dev.railpal.data.DataSourceException
 import dev.railpal.data.JourneyOption
 import dev.railpal.data.LiveSnapshot
+import dev.railpal.data.RouteRef
 import dev.railpal.data.SearchResult
+import dev.railpal.data.ThemeMode
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import dev.railpal.data.Upcoming
+import dev.railpal.data.TimetableKind
+import dev.railpal.data.LoadState
 import dev.railpal.data.TraRepository
 import dev.railpal.data.db.HistoryEntity
+import dev.railpal.data.toRoute
+import dev.railpal.data.db.FavoriteEntity
+import dev.railpal.data.db.FavoriteStationEntity
 import dev.railpal.domain.FareClass
 import dev.railpal.domain.Journey
 import dev.railpal.domain.Station
@@ -32,12 +45,31 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
-enum class Screen { HOME, RESULTS, DETAIL, SETTINGS, BOARD, MAP }
+enum class Screen { HOME, RESULTS, DETAIL, SETTINGS, BOARD, MAP, FAVORITES }
 enum class TimeMode(val label: String) { DEPART("出發時間"), ARRIVE("抵達時間") }
 enum class TypeFilter(val label: String) { ALL("全部車種"), RESERVED("對號列車"), LOCAL("區間車") }
 enum class TransferMode(val label: String) { DIRECT("直達"), WITH_TRANSFER("含轉乘") }
 
-data class PinnedSummary(val route: HistoryEntity, val next: List<JourneyOption>)
+/** 常用路線卡片。[upcoming] 為 null 表示還在算；[failed] 表示本機資料也拿不到（顯示「稍後重試」）。 */
+data class PinnedSummary(val route: RouteRef, val upcoming: Upcoming?, val failed: Boolean = false) {
+    val next: List<JourneyOption> get() = upcoming?.options.orEmpty()
+
+    /** 卡片沒有班次時要顯示的文字：只有當日時刻表確定今天沒車才說「今日已無班次」。 */
+    val emptyText: String
+        get() = when {
+            failed -> "稍後重試"
+            upcoming == null -> "載入中…"
+            upcoming.confirmedNone -> "今日已無班次"
+            upcoming.dailyState == LoadState.FAILED -> "稍後重試"
+            else -> "載入中…"
+        }
+
+    /** 目前顯示的是定期時刻表（當日時刻表還沒抓到）。 */
+    val general: Boolean get() = upcoming?.kind == TimetableKind.GENERAL
+}
+
+/** 這些畫面需要即時動態；只有它們在前景顯示時才更新（App 在背景不輪詢）。 */
+val LIVE_SCREENS = setOf(Screen.RESULTS, Screen.DETAIL, Screen.BOARD, Screen.MAP)
 
 data class UiState(
     val stations: List<Station> = emptyList(),
@@ -101,19 +133,80 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val history: StateFlow<List<HistoryEntity>> =
         repo.history().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    /** 常用車站（選站畫面「★ 常用」）。 */
+    val favoriteStations: StateFlow<List<FavoriteStationEntity>> =
+        repo.favoriteStationsFlow().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    fun toggleFavoriteStation(id: String) = viewModelScope.launch {
+        val now = repo.toggleFavoriteStation(id)
+        val name = _state.value.stations.firstOrNull { it.id == id }?.name ?: id
+        _state.update { it.copy(message = if (now) "已把$name 加入常用車站" else "已從常用車站移除$name") }
+    }
+
+    fun reorderFavoriteStations(ids: List<String>) = viewModelScope.launch { repo.reorderFavoriteStations(ids) }
+
+    /** 我的最愛（依使用者排序）。 */
+    val favorites: StateFlow<List<FavoriteEntity>> =
+        repo.favoritesFlow().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     val settings = repo.settings.settings.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
     val lastSync = repo.lastSync().stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    private var liveJob: Job? = null
+    /** Activity 是否在前景（由 MainActivity 的生命週期設定）。 */
+    private val foreground = MutableStateFlow(false)
+
+    fun setForeground(v: Boolean) {
+        foreground.value = v
+    }
 
     init {
         viewModelScope.launch {
             repo.seedDefaults()
+            repo.seedFavoriteStations()
             reloadSource().join()
-            startLiveLoop()
             prefetchPinnedFares()
         }
-        viewModelScope.launch { history.collect { refreshPinned() } }
+        viewModelScope.launch { favorites.collect { refreshPinned() } }
+        // 當日時刻表抓到（或下載狀態改變）時，用新的本機資料重新整理畫面
+        viewModelScope.launch {
+            combine(repo.dataVersion, repo.dailyStates) { v, s -> v to s }.drop(1).collect { refreshFromLocal() }
+        }
+        // 即時動態：只有前景、而且畫面需要時才每 90 秒更新一次
+        viewModelScope.launch {
+            combine(foreground, _state.map { it.screen in LIVE_SCREENS }.distinctUntilChanged()) { fg, need -> fg && need }
+                .distinctUntilChanged()
+                .collectLatest { active ->
+                    if (!active) return@collectLatest
+                    while (true) {
+                        val snap = repo.live()
+                        _state.update { it.copy(live = snap) }
+                        delay(TraRepository.LIVE_TTL_MS)
+                    }
+                }
+        }
+    }
+
+    /** 本機資料更新後：重算結果頁（保留選取）、常用路線、車站看板。 */
+    private suspend fun refreshFromLocal() {
+        _state.value.result?.let { cur ->
+            val res = runCatching { repo.search(cur.originId, cur.destId, cur.date) }.getOrNull()
+            if (res != null) {
+                _state.update { st ->
+                    if (st.result?.originId != cur.originId || st.result.destId != cur.destId || st.result.date != cur.date) st
+                    else st.copy(
+                        result = res,
+                        selected = st.selected?.let { sel -> res.options.firstOrNull { it.journey.key == sel.journey.key } ?: sel },
+                    )
+                }
+                fillFares(res)
+            }
+        }
+        _state.value.boardStation?.takeIf { _state.value.screen == Screen.BOARD }?.let { st ->
+            runCatching { repo.stationBoard(st.id, TraRepository.now().toLocalDate()) }.getOrNull()?.let { list ->
+                _state.update { it.copy(board = list) }
+            }
+        }
+        refreshPinned()
     }
 
     fun reloadSource() = viewModelScope.launch {
@@ -140,14 +233,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
         } catch (e: DataSourceException) {
-            _state.update { it.copy(sourceReady = true, mock = mock, keySource = keySource, error = e.message) }
+            // 車站清單有 APK 內建資料，正常不會走到這裡；萬一失敗也只顯示小提示，不擋操作
+            _state.update { it.copy(sourceReady = true, mock = mock, keySource = keySource, error = "資料稍後更新") }
         }
         refreshPinned()
     }
 
     /** 常用路線的票價先在背景排隊查好寫進快取，之後查時刻表就直接有票價。 */
     private fun prefetchPinnedFares() = viewModelScope.launch {
-        repo.history().first().filter { it.pinned }.forEach { r -> runCatching { repo.fareTable(r.originId, r.destId) } }
+        repo.favoritesFlow().first().forEach { r -> runCatching { repo.fareTable(r.originId, r.destId) } }
     }
 
     private var fareJob: Job? = null
@@ -178,17 +272,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun startLiveLoop() {
-        liveJob?.cancel()
-        liveJob = viewModelScope.launch {
-            while (true) {
-                val snap = repo.live()
-                _state.update { it.copy(live = snap) }
-                delay(TraRepository.LIVE_TTL_MS)
-            }
-        }
-    }
-
     fun refreshLive() = viewModelScope.launch {
         val snap = repo.live(force = true)
         _state.update { it.copy(live = snap, message = snap.error) }
@@ -196,14 +279,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun refreshPinned() {
-        val pinned = history.value.filter { it.pinned }
+        val pinned = favorites.value.map { it.toRoute() }
         if (pinned.isEmpty()) {
             _state.update { it.copy(pinned = emptyList()) }
             return
         }
-        val live = _state.value.live
+        val live = _state.value.live ?: repo.cachedLive()
         val list = pinned.map { r ->
-            PinnedSummary(r, runCatching { repo.upcoming(r.originId, r.destId, 2, live) }.getOrDefault(emptyList()))
+            runCatching { PinnedSummary(r, repo.upcoming(r.originId, r.destId, 2, live)) }
+                .getOrElse { PinnedSummary(r, null, failed = true) }
         }
         _state.update { it.copy(pinned = list) }
     }
@@ -317,27 +401,34 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun goHome() = _state.update { it.copy(stack = listOf(Screen.HOME), result = null, selected = null) }
 
-    fun togglePin(h: HistoryEntity) = viewModelScope.launch {
-        repo.setPinned(h.id, !h.pinned)
+    fun openFavorites() = _state.update { it.copy(stack = it.stack.filter { s -> s != Screen.FAVORITES } + Screen.FAVORITES) }
+
+    /** 結果頁右上的愛心：加入或移出我的最愛。 */
+    fun toggleFavoriteCurrent() = viewModelScope.launch {
+        val res = _state.value.result ?: return@launch
+        val names = _state.value.stations.associate { it.id to it.name }
+        val o = Station(res.originId, names[res.originId] ?: res.originId)
+        val d = Station(res.destId, names[res.destId] ?: res.destId)
+        val now = repo.toggleFavorite(o, d)
+        RouteWidget.updateAll(getApplication())
+        _state.update { it.copy(message = if (now) "已加入我的最愛，首頁與 Widget 會顯示下一班" else "已從我的最愛移除") }
+    }
+
+    fun removeFavorite(id: Long) = viewModelScope.launch {
+        repo.removeFavorite(id)
         RouteWidget.updateAll(getApplication())
     }
 
-    fun deleteHistory(h: HistoryEntity) = viewModelScope.launch {
-        repo.deleteHistory(h.id)
+    /** 我的最愛清單拖曳排序後，依新順序存回去。 */
+    fun reorderFavorites(ids: List<Long>) = viewModelScope.launch {
+        repo.reorderFavorites(ids)
         RouteWidget.updateAll(getApplication())
     }
 
-    fun clearHistory() = viewModelScope.launch { repo.clearUnpinnedHistory() }
+    /** 刪除單筆搜尋歷史（垃圾桶）。 */
+    fun deleteHistory(h: HistoryEntity) = viewModelScope.launch { repo.deleteHistory(h.id) }
 
-    fun pinCurrent() = viewModelScope.launch {
-        val s = _state.value
-        val o = s.origin ?: return@launch
-        val d = s.dest ?: return@launch
-        val pinnedNow = history.value.any { it.originId == o.id && it.destId == d.id && it.pinned }
-        repo.pinRoute(o, d, !pinnedNow)
-        RouteWidget.updateAll(getApplication())
-        _state.update { it.copy(message = if (pinnedNow) "已從常用路線移除" else "已加入常用路線，首頁與 Widget 會顯示下一班") }
-    }
+    fun clearHistory() = viewModelScope.launch { repo.clearHistory() }
 
     /** 分享文字：從最接近現在的班次起列出最多 8 班。 */
     fun shareText(): String {
@@ -385,6 +476,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         repo.settings.setForceMock(v)
         reloadSource()
     }
+
+    fun setTheme(m: ThemeMode) = viewModelScope.launch { repo.settings.setTheme(m) }
 
     fun setMinTransfer(v: Int) = viewModelScope.launch {
         repo.settings.setMinTransfer(v)

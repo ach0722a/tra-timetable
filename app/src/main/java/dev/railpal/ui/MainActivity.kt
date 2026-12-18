@@ -31,6 +31,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
@@ -40,8 +42,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         handleIntent(intent)
+        // 只有 App 在前景時才更新即時資料
+        lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onStart(owner: LifecycleOwner) = vm.setForeground(true)
+            override fun onStop(owner: LifecycleOwner) = vm.setForeground(false)
+        })
         setContent {
-            RailPalTheme {
+            val settings by vm.settings.collectAsState()
+            RailPalTheme(settings.theme) {
                 val size = calculateWindowSizeClass(this)
                 val twoPane = size.widthSizeClass != WindowWidthSizeClass.Compact
                 App(vm, twoPane)
@@ -85,6 +93,7 @@ fun App(vm: MainViewModel, twoPane: Boolean) {
         Surface(Modifier.fillMaxSize().padding(pad).navigationBarsPadding(), color = MaterialTheme.colorScheme.background) {
             when {
                 state.screen == Screen.SETTINGS -> SettingsScreen(state, vm, Modifier.fillMaxSize())
+                state.screen == Screen.FAVORITES -> FavoritesScreen(vm, Modifier.fillMaxSize())
                 state.screen == Screen.MAP -> MapScreen(state, vm, Modifier.fillMaxSize())
                 twoPane -> Row(Modifier.fillMaxSize()) {
                     Box(Modifier.weight(0.5f).fillMaxHeight()) {

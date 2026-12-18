@@ -1,5 +1,7 @@
 package dev.railpal.data.tdx
 
+import dev.railpal.data.GeneralTimetable
+import dev.railpal.data.GeneralTrip
 import dev.railpal.domain.DelayMerger
 import dev.railpal.domain.FareClass
 import dev.railpal.domain.LiveEntry
@@ -10,6 +12,7 @@ import dev.railpal.domain.Trip
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import java.time.DayOfWeek
 
 @Serializable
 data class TdxName(@SerialName("Zh_tw") val zh: String? = null, @SerialName("En") val en: String? = null)
@@ -22,6 +25,9 @@ data class TdxStation(
     @SerialName("StationID") val id: String = "",
     @SerialName("StationName") val name: TdxName = TdxName(),
     @SerialName("StationPosition") val position: TdxPosition? = null,
+    /** APK 內建資料才有（從地址取出）；API 回應沒有，改從 StationAddress 取。 */
+    @SerialName("LocationCity") val city: String? = null,
+    @SerialName("StationAddress") val address: String? = null,
 )
 
 @Serializable
@@ -53,6 +59,51 @@ data class TdxTimetable(
 
 @Serializable
 data class TdxTimetableResponse(@SerialName("TrainTimetables") val timetables: List<TdxTimetable> = emptyList())
+
+@Serializable
+data class TdxServiceDay(
+    @SerialName("Monday") val mon: Int = 1,
+    @SerialName("Tuesday") val tue: Int = 1,
+    @SerialName("Wednesday") val wed: Int = 1,
+    @SerialName("Thursday") val thu: Int = 1,
+    @SerialName("Friday") val fri: Int = 1,
+    @SerialName("Saturday") val sat: Int = 1,
+    @SerialName("Sunday") val sun: Int = 1,
+)
+
+@Serializable
+data class TdxGeneralTimetable(
+    @SerialName("TrainInfo") val info: TdxTrainInfo = TdxTrainInfo(),
+    @SerialName("StopTimes") val stops: List<TdxStopTime> = emptyList(),
+    @SerialName("ServiceDay") val serviceDay: TdxServiceDay = TdxServiceDay(),
+)
+
+@Serializable
+data class TdxGeneralTimetableResponse(
+    @SerialName("EffectiveDate") val effective: String = "",
+    @SerialName("ExpireDate") val expire: String = "",
+    @SerialName("TrainTimetables") val timetables: List<TdxGeneralTimetable> = emptyList(),
+)
+
+@Serializable
+data class TdxLine(@SerialName("LineID") val id: String = "", @SerialName("LineName") val name: TdxName = TdxName())
+
+@Serializable
+data class TdxLineStation(@SerialName("StationID") val stationId: String = "")
+
+@Serializable
+data class TdxStationOfLine(@SerialName("LineID") val lineId: String = "", @SerialName("Stations") val stations: List<TdxLineStation> = emptyList())
+
+/** APK 內建 stations.json：TDX Station + Line + StationOfLine 合併（欄位名稱沿用 TDX）。 */
+@Serializable
+data class TdxBundledStations(
+    @SerialName("Lines") val lines: List<TdxLine> = emptyList(),
+    @SerialName("StationOfLines") val stationOfLines: List<TdxStationOfLine> = emptyList(),
+)
+
+/** APK 內建 fares.json：Fares[起站] = "迄站:自強,莒光,區間;…"。 */
+@Serializable
+data class TdxBundledFares(@SerialName("Fares") val fares: Map<String, String> = emptyMap())
 
 @Serializable
 data class TdxLive(
@@ -107,24 +158,60 @@ object TdxMapper {
                 Station(
                     it.id, it.name.zh.orEmpty(), it.name.en.orEmpty(),
                     it.position?.lat, it.position?.lon,
+                    city = it.city?.takeIf { c -> c.isNotBlank() } ?: cityOf(it.address),
                 )
             }
 
     fun timetable(body: String): List<Trip> =
-        json.decodeFromString<TdxTimetableResponse>(body).timetables.mapNotNull { tt ->
-            if (tt.info.suspended == 1) return@mapNotNull null
-            val stops = TimeParser.normalizeStops(
-                tt.stops.filter { it.suspended != 1 }.sortedBy { it.seq }.map { RawStop(it.stationId, it.arrival, it.departure) },
-            )
-            if (stops.size < 2 || tt.info.trainNo.isBlank()) null
-            else Trip(
-                trainNo = tt.info.trainNo.trim(),
-                typeName = cleanTypeName(tt.info.typeName.zh.orEmpty()),
-                direction = tt.info.direction,
-                stops = stops,
-                note = tt.info.note.orEmpty(),
-            )
+        json.decodeFromString<TdxTimetableResponse>(body).timetables.mapNotNull { toTrip(it) }
+
+    private fun toTrip(tt: TdxTimetable): Trip? {
+        if (tt.info.suspended == 1) return null
+        val stops = TimeParser.normalizeStops(
+            tt.stops.filter { it.suspended != 1 }.sortedBy { it.seq }.map { RawStop(it.stationId, it.arrival, it.departure) },
+        )
+        return if (stops.size < 2 || tt.info.trainNo.isBlank()) null
+        else Trip(
+            trainNo = tt.info.trainNo.trim(),
+            typeName = cleanTypeName(tt.info.typeName.zh.orEmpty()),
+            direction = tt.info.direction,
+            stops = stops,
+            note = tt.info.note.orEmpty(),
+        )
+    }
+
+    private val cityRegex = Regex("""^\d*\s*(\S{2}[縣市])""")
+
+    /** 「300003新竹市東區…」→「新竹市」。TDX Station 沒有縣市欄位，從地址開頭取。 */
+    fun cityOf(address: String?): String = address?.let { cityRegex.find(it)?.groupValues?.get(1) }.orEmpty()
+
+    /** 定期時刻表（GeneralTrainTimetable，或 APK 內建的精簡版；兩者格式相同）。 */
+    fun generalTimetable(body: String): GeneralTimetable {
+        val r = json.decodeFromString<TdxGeneralTimetableResponse>(body)
+        val trains = r.timetables.mapNotNull { g ->
+            val trip = toTrip(TdxTimetable(g.info, g.stops)) ?: return@mapNotNull null
+            val d = g.serviceDay
+            val days = listOf(d.mon, d.tue, d.wed, d.thu, d.fri, d.sat, d.sun)
+                .mapIndexedNotNull { i, v -> if (v == 1) DayOfWeek.of(i + 1) else null }.toSet()
+            GeneralTrip(trip, days)
         }
+        return GeneralTimetable(trains, r.effective.take(10), r.expire.take(10))
+    }
+
+    /** 站碼 → 所屬路線名稱（同一站可能屬於多條路線，例如轉乘站）。 */
+    fun stationLines(body: String): Map<String, List<String>> {
+        val r = json.decodeFromString<TdxBundledStations>(body)
+        val names = r.lines.associate { it.id to (it.name.zh?.takeIf { n -> n.isNotBlank() } ?: it.id) }
+        val out = LinkedHashMap<String, MutableList<String>>()
+        for (l in r.stationOfLines) for (s in l.stations) {
+            val list = out.getOrPut(s.stationId) { ArrayList() }
+            val n = names[l.lineId] ?: l.lineId
+            if (n !in list) list += n
+        }
+        return out
+    }
+
+    fun fareTableRows(body: String): Map<String, String> = json.decodeFromString<TdxBundledFares>(body).fares
 
     private val typeRegex = Regex("""^([^(（]+)(?:[(（]([^)）]*)[)）])?""")
 

@@ -7,6 +7,8 @@ data class Station(
     val nameEn: String = "",
     val lat: Double? = null,
     val lon: Double? = null,
+    /** 所屬縣市（例如「新竹市」），選站畫面分組用。 */
+    val city: String = "",
 )
 
 /** 票價計算用的車種等級。 */

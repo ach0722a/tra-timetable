@@ -1,5 +1,8 @@
 package dev.railpal.data.mock
 
+import dev.railpal.data.GeneralTimetable
+import dev.railpal.data.GeneralTrip
+import dev.railpal.data.Priority
 import dev.railpal.data.TraDataSource
 import dev.railpal.domain.FareClass
 import dev.railpal.domain.LiveEntry
@@ -22,11 +25,15 @@ class MockDataSource(
 ) : TraDataSource {
     override val sourceId: String = "mock"
 
-    override suspend fun stations(): List<Station> = MockNetwork.stations
+    override suspend fun stations(priority: Priority): List<Station> = MockNetwork.stations
 
-    override suspend fun timetable(date: LocalDate): List<Trip> = MockTimetable.generate(date)
+    override suspend fun timetable(date: LocalDate, priority: Priority): List<Trip> = MockTimetable.generate(date)
 
-    override suspend fun liveBoard(): List<LiveEntry> {
+    /** 示範資料每天班表相同，定期時刻表就是任一天的班表、每天行駛。 */
+    override suspend fun generalTimetable(priority: Priority): GeneralTimetable =
+        GeneralTimetable(MockTimetable.generate(LocalDate.of(2026, 1, 5)).map { GeneralTrip(it, GeneralTrip.EVERY_DAY) })
+
+    override suspend fun liveBoard(priority: Priority): List<LiveEntry> {
         val t = now()
         val today = t.toLocalDate()
         val minutes = t.hour * 60 + t.minute
@@ -53,7 +60,7 @@ class MockDataSource(
         return out
     }
 
-    override suspend fun fares(originId: String, destId: String): Map<FareClass, Int> {
+    override suspend fun fares(originId: String, destId: String, priority: Priority): Map<FareClass, Int> {
         val km = MockNetwork.distanceKm(originId, destId)
         return mapOf(
             FareClass.EXPRESS to maxOf(20, (km * 2.27).roundToInt()),
