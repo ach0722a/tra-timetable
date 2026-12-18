@@ -107,7 +107,12 @@ private fun BoardRow(e: BoardEntry, names: Map<String, String>, live: dev.railpa
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(TimeParser.format(time), Modifier.width(64.dp), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = main)
         Column(Modifier.width(92.dp)) {
-            Text(e.trip.typeName.substringBefore("("), color = if (gone) main else RailColors.fareClass(e.trip.fareClass), fontSize = 14.sp)
+            TrainTypePill(
+                trainClass = e.trip.trainClass,
+                label = e.trip.displayTypeName,
+                faded = gone,
+                fontSize = 11.sp,
+            )
             Text(e.trip.trainNo, color = main, fontSize = 15.sp)
         }
         Text(

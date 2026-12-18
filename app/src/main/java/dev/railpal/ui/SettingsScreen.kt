@@ -560,7 +560,17 @@ private fun PreviewHeroCard(
                     }
                 }
                 Spacer(Modifier.height(4.dp))
-                PreviewTrainIdentity(row, spec.typeBadgeSp, spec.trainNoSp, textPrimary, starColor, transferBg, transferText, showFullTransfer = false)
+                PreviewTrainIdentity(
+                    row = row,
+                    badgeSp = if (row.trainType.length >= 4) (spec.typeBadgeSp - 1).coerceAtLeast(10) else spec.typeBadgeSp,
+                    trainNoSp = spec.trainNoSp,
+                    textPrimary = textPrimary,
+                    starColor = starColor,
+                    transferBg = transferBg,
+                    transferText = transferText,
+                    showFullTransfer = false,
+                    compactBadge = row.trainType.length >= 4,
+                )
             }
         }
     }
@@ -608,7 +618,7 @@ private fun PreviewSecondaryCard(
                 PreviewStatusPill(row.delay, spec.statusSp, onTimeBg, onTimeText, lateBg, lateText)
             }
         } else {
-            Column(Modifier.padding(horizontal = 10.dp, vertical = spec.secondaryVerticalPaddingDp.dp)) {
+            Column(Modifier.padding(horizontal = if (spec.isWide) 10.dp else 9.dp, vertical = spec.secondaryVerticalPaddingDp.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                         Text(row.dep, color = textPrimary, fontSize = spec.secondaryDepSp.sp, fontWeight = FontWeight.Bold, maxLines = 1)
@@ -630,21 +640,30 @@ private fun PreviewSecondaryCard(
                 }
                 Spacer(Modifier.height(4.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    val tightCompact = !spec.isWide && row.trainType.length >= 4
                     Box(Modifier.weight(1f)) {
                         PreviewTrainIdentity(
                             row = row,
-                            badgeSp = (spec.typeBadgeSp - 1).coerceAtLeast(10),
-                            trainNoSp = 13,
+                            badgeSp = if (tightCompact) 9 else (spec.typeBadgeSp - 1).coerceAtLeast(10),
+                            trainNoSp = if (tightCompact) 12 else 13,
                             textPrimary = textPrimary,
                             starColor = starColor,
                             transferBg = transferBg,
                             transferText = transferText,
                             showFullTransfer = spec.isWide,
                             compactTransfer = false,
+                            compactBadge = !spec.isWide,
                         )
                     }
                     if (!spec.isWide) {
-                        Text("→${row.arr}", color = textSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                        Text(
+                            "→${row.arr}",
+                            color = textSecondary,
+                            fontSize = if (tightCompact) 11.sp else 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            modifier = Modifier.padding(start = 2.dp),
+                        )
                     }
                 }
             }
@@ -663,6 +682,7 @@ private fun PreviewTrainIdentity(
     transferText: Color,
     showFullTransfer: Boolean,
     compactTransfer: Boolean = false,
+    compactBadge: Boolean = false,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (row.isFavoriteTrain) {
@@ -672,7 +692,7 @@ private fun PreviewTrainIdentity(
                 fontSize = trainNoSp.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
-                modifier = Modifier.padding(end = 3.dp),
+                modifier = Modifier.padding(end = if (compactBadge) 2.dp else 3.dp),
             )
         }
         Text(
@@ -681,9 +701,10 @@ private fun PreviewTrainIdentity(
             fontSize = badgeSp.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
+            softWrap = false,
             modifier = Modifier
                 .background(WidgetThemeColors.trainTypeColor(row.trainType), RoundedCornerShape(6.dp))
-                .padding(horizontal = 6.dp, vertical = 1.dp),
+                .padding(horizontal = if (compactBadge) 4.dp else 6.dp, vertical = 1.dp),
         )
         if (row.trainNo.isNotBlank()) {
             Text(
@@ -692,7 +713,7 @@ private fun PreviewTrainIdentity(
                 fontSize = trainNoSp.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
-                modifier = Modifier.padding(start = 5.dp),
+                modifier = Modifier.padding(start = if (compactBadge) 3.dp else 5.dp),
             )
         }
         if (row.transfer && (showFullTransfer || compactTransfer)) {

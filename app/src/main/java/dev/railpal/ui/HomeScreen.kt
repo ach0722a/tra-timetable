@@ -32,6 +32,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -90,6 +92,7 @@ fun HomeScreen(
     var showDate by remember { mutableStateOf(false) }
     var showTime by remember { mutableStateOf(false) }
     var showTrainLookup by remember { mutableStateOf(false) }
+    var showTypeMenu by remember { mutableStateOf(false) }
 
     Column(modifier) {
         TopAppBar(
@@ -138,7 +141,26 @@ fun HomeScreen(
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ToggleButton(state.timeMode.label, Modifier.weight(1f), vm::toggleTimeMode)
-                    ToggleButton(state.typeFilter.label, Modifier.weight(1f), vm::cycleType)
+                    Box(Modifier.weight(1f)) {
+                        ToggleButton(state.typeFilter.label, Modifier.fillMaxWidth()) { showTypeMenu = true }
+                        DropdownMenu(expanded = showTypeMenu, onDismissRequest = { showTypeMenu = false }) {
+                            TypeFilter.entries.forEach { f ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            f.label,
+                                            fontWeight = if (state.typeFilter == f) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (state.typeFilter == f) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    },
+                                    onClick = {
+                                        vm.setType(f)
+                                        showTypeMenu = false
+                                    },
+                                )
+                            }
+                        }
+                    }
                     ToggleButton(state.transferMode.label, Modifier.weight(1f), vm::toggleTransfer)
                 }
             }

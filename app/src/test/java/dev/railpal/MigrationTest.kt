@@ -2,6 +2,7 @@ package dev.railpal
 
 import dev.railpal.data.db.MIGRATION_3_4_SQL
 import dev.railpal.data.db.MIGRATION_4_5_SQL
+import dev.railpal.data.db.MIGRATION_5_6_SQL
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -98,5 +99,46 @@ class MigrationTest {
         // route_usage 主鍵 (dayType, originId, destId)
         exec("INSERT INTO route_usage (dayType, originId, originName, destId, destName, count, lastUsed) VALUES ('WORKDAY','1210','新竹','1000','臺北',3,1000)")
         assertEquals(listOf(listOf("WORKDAY", "1210", "1000", "3")), query("SELECT dayType, originId, destId, count FROM route_usage"))
+    }
+
+    @Test fun migration5To6NormalizesLegacyTrainTypeNames() {
+        exec(
+            "CREATE TABLE IF NOT EXISTS `trips` (`sourceId` TEXT NOT NULL, `date` TEXT NOT NULL, `trainNo` TEXT NOT NULL, " +
+                "`typeName` TEXT NOT NULL, `direction` INTEGER NOT NULL, `note` TEXT NOT NULL, `stops` TEXT NOT NULL, " +
+                "PRIMARY KEY(`sourceId`, `date`, `trainNo`))",
+        )
+        MIGRATION_3_4_SQL.forEach { exec(it) }
+        MIGRATION_4_5_SQL.forEach { exec(it) }
+
+        exec("INSERT INTO trips VALUES ('tdx','2026-12-18','108','自強(3000)',0,'','1000,480,480;3300,600,600')")
+        exec("INSERT INTO trips VALUES ('tdx','2026-12-18','143','新自強',1,'','1000,480,480;3300,600,600')")
+        exec("INSERT INTO trips VALUES ('tdx','2026-12-18','101','自強',1,'','1000,480,480;3300,600,600')")
+        exec("INSERT INTO trips VALUES ('tdx','2026-12-18','107','普悠瑪(普悠瑪)',1,'','1000,480,480;3300,600,600')")
+        exec("INSERT INTO trips VALUES ('tdx','2026-12-18','217','太魯閣(太魯閣)',0,'','1000,480,480;3300,600,600')")
+
+        exec("INSERT INTO favorite_trains (trainNo, typeName, originId, originName, destId, destName, sortOrder) VALUES ('108','自強(3000)','1000','臺北','3300','臺中',0)")
+        exec("INSERT INTO favorite_trains (trainNo, typeName, originId, originName, destId, destName, sortOrder) VALUES ('101','自強','1000','臺北','3300','臺中',1)")
+        exec("INSERT INTO favorite_trains (trainNo, typeName, originId, originName, destId, destName, sortOrder) VALUES ('107','自強(普悠瑪)','1000','臺北','3300','臺中',2)")
+
+        MIGRATION_5_6_SQL.forEach { exec(it) }
+
+        assertEquals(
+            listOf(
+                listOf("101", "自強"),
+                listOf("107", "普悠瑪"),
+                listOf("108", "自強3000"),
+                listOf("143", "自強3000"),
+                listOf("217", "太魯閣"),
+            ),
+            query("SELECT trainNo, typeName FROM trips ORDER BY trainNo"),
+        )
+        assertEquals(
+            listOf(
+                listOf("108", "自強3000"),
+                listOf("101", "自強"),
+                listOf("107", "普悠瑪"),
+            ),
+            query("SELECT trainNo, typeName FROM favorite_trains ORDER BY sortOrder"),
+        )
     }
 }

@@ -1,9 +1,12 @@
 package dev.railpal
 
+import dev.railpal.data.db.TripEntity
 import dev.railpal.data.tdx.TdxMapper
 import dev.railpal.domain.FareClass
+import dev.railpal.domain.TrainClass
 import dev.railpal.domain.TrainStationStatus
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -31,7 +34,8 @@ class TdxMapperTest {
         val trips = TdxMapper.timetable(body)
         assertEquals(1, trips.size) // 只有一站的車次被略過
         val t = trips[0]
-        assertEquals("自強(3000)", t.typeName)
+        assertEquals("自強3000", t.typeName)
+        assertEquals(TrainClass.TZE_CHIANG_3000, t.trainClass)
         assertEquals(FareClass.EXPRESS, t.fareClass)
         assertEquals(listOf("1000", "1020"), t.stops.map { it.stationId })
         assertEquals(1438, t.stops[0].departure)
@@ -40,10 +44,53 @@ class TdxMapperTest {
     }
 
     @Test fun cleansTypeNames() {
+        assertEquals("自強3000", TdxMapper.cleanTypeName("自強(3000)(EMU3000 型電車)"))
+        assertEquals("自強3000", TdxMapper.cleanTypeName("自強(3000)"))
+        assertEquals("自強3000", TdxMapper.cleanTypeName("新自強"))
         assertEquals("自強", TdxMapper.cleanTypeName("自強(推拉式自強號且無自行車車廂)"))
-        assertEquals("自強(普悠瑪)", TdxMapper.cleanTypeName("自強(普悠瑪)"))
+        assertEquals("自強", TdxMapper.cleanTypeName("自強(推拉式自強號且有自行車車廂)"))
+        assertEquals("自強", TdxMapper.cleanTypeName("自強(DMU3100 型柴聯)"))
+        assertEquals("普悠瑪", TdxMapper.cleanTypeName("普悠瑪(普悠瑪)"))
+        assertEquals("普悠瑪", TdxMapper.cleanTypeName("自強(普悠瑪)"))
+        assertEquals("太魯閣", TdxMapper.cleanTypeName("太魯閣(太魯閣)"))
+        assertEquals("太魯閣", TdxMapper.cleanTypeName("自強(太魯閣)"))
+        assertEquals("莒光", TdxMapper.cleanTypeName("莒光(無身障座位)"))
         assertEquals("區間快", TdxMapper.cleanTypeName("區間快"))
+        assertEquals("區間", TdxMapper.cleanTypeName("區間"))
+        assertEquals("區間", TdxMapper.cleanTypeName("區間車"))
+        assertEquals("復興", TdxMapper.cleanTypeName("復興(復興)"))
         assertEquals("列車", TdxMapper.cleanTypeName(""))
+    }
+
+    @Test fun classifiesEmu3000AndRegularTzeChiangByTdxCodeAndTypeId() {
+        val body = """{"TrainDate":"2026-12-18","TrainTimetables":[
+          {"TrainInfo":{"TrainNo":"108","Direction":0,"TrainTypeID":"110G","TrainTypeCode":"11","TrainTypeName":{"Zh_tw":"自強"}},"StopTimes":[{"StopSequence":1,"StationID":"1000","DepartureTime":"08:00"},{"StopSequence":2,"StationID":"3300","ArrivalTime":"10:00"}]},
+          {"TrainInfo":{"TrainNo":"408","Direction":1,"TrainTypeID":"110K","TrainTypeName":{"Zh_tw":"自強"}},"StopTimes":[{"StopSequence":1,"StationID":"1000","DepartureTime":"08:10"},{"StopSequence":2,"StationID":"3300","ArrivalTime":"10:10"}]},
+          {"TrainInfo":{"TrainNo":"101","Direction":1,"TrainTypeID":"1100","TrainTypeCode":"3","TrainTypeName":{"Zh_tw":"自強(推拉式自強號且無自行車車廂)"}},"StopTimes":[{"StopSequence":1,"StationID":"1000","DepartureTime":"08:20"},{"StopSequence":2,"StationID":"3300","ArrivalTime":"10:20"}]},
+          {"TrainInfo":{"TrainNo":"107","Direction":1,"TrainTypeID":"1107","TrainTypeCode":"2","TrainTypeName":{"Zh_tw":"普悠瑪(普悠瑪)"}},"StopTimes":[{"StopSequence":1,"StationID":"1000","DepartureTime":"08:30"},{"StopSequence":2,"StationID":"3300","ArrivalTime":"10:30"}]},
+          {"TrainInfo":{"TrainNo":"217","Direction":0,"TrainTypeID":"1108","TrainTypeCode":"1","TrainTypeName":{"Zh_tw":"太魯閣(太魯閣)"}},"StopTimes":[{"StopSequence":1,"StationID":"1000","DepartureTime":"08:40"},{"StopSequence":2,"StationID":"3300","ArrivalTime":"10:40"}]}
+        ]}"""
+        val byNo = TdxMapper.timetable(body).associateBy { it.trainNo }
+        assertEquals("自強3000", byNo.getValue("108").typeName)
+        assertEquals(TrainClass.TZE_CHIANG_3000, byNo.getValue("108").trainClass)
+        assertEquals("自強3000", byNo.getValue("408").typeName)
+        assertEquals(TrainClass.TZE_CHIANG_3000, byNo.getValue("408").trainClass)
+
+        assertEquals("自強", byNo.getValue("101").typeName)
+        assertEquals(TrainClass.TZE_CHIANG, byNo.getValue("101").trainClass)
+
+        assertEquals("普悠瑪", byNo.getValue("107").typeName)
+        assertEquals(TrainClass.PUYUMA, byNo.getValue("107").trainClass)
+        assertNotEquals(TrainClass.TZE_CHIANG_3000, byNo.getValue("107").trainClass)
+
+        assertEquals("太魯閣", byNo.getValue("217").typeName)
+        assertEquals(TrainClass.TAROKO, byNo.getValue("217").trainClass)
+        assertNotEquals(TrainClass.TZE_CHIANG_3000, byNo.getValue("217").trainClass)
+
+        // 舊 Room 快取字串讀取時自動正規化
+        val legacyEntity = TripEntity("tdx", "2026-12-18", "143", "自強(3000)", 1, "", "1000,1080,1080;3300,1192,1192")
+        assertEquals("自強3000", legacyEntity.toTrip().typeName)
+        assertEquals(TrainClass.TZE_CHIANG_3000, legacyEntity.toTrip().trainClass)
     }
 
     @Test fun parsesLiveBoard() {

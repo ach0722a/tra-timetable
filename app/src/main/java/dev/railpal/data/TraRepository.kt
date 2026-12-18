@@ -28,10 +28,12 @@ import dev.railpal.domain.SelectedWidgetRoute
 import dev.railpal.domain.Station
 import dev.railpal.domain.StopTime
 import dev.railpal.domain.TaiwanCalendar
+import dev.railpal.domain.TrainClass
 import dev.railpal.domain.TrainLive
 import dev.railpal.domain.Trip
 import dev.railpal.domain.WidgetRouteSelector
 import dev.railpal.domain.WidgetRule
+import dev.railpal.domain.normalizeTrainTypeName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -84,6 +86,10 @@ data class FavoriteTrainStatus(
     val dailyState: LoadState?,
 ) {
     val notRunningToday: Boolean get() = option == null
+    val displayTypeName: String
+        get() = option?.journey?.legs?.firstOrNull()?.trip?.displayTypeName
+            ?: normalizeTrainTypeName(favorite.typeName)
+    val trainClass: TrainClass get() = TrainClass.from(displayTypeName)
 }
 
 data class LiveSnapshot(val trains: Map<String, TrainLive>, val fetchedAt: Long, val error: String?)
@@ -507,6 +513,9 @@ class TraRepository(private val context: Context) {
 
     // ---- 搜尋歷史 / 常用路線 ----
     fun history(): Flow<List<HistoryEntity>> = historyDao.observeAll()
+
+    /** 上次從 [originId] 出發時查過的目的地站碼；完全沒查過回傳 null。 */
+    suspend fun lastDestFromOrigin(originId: String): String? = historyDao.lastFromOrigin(originId)?.destId
 
     // ---- 我的最愛（路線＋車次）----
     fun favoritesFlow(): Flow<List<FavoriteEntity>> = favoriteDao.observeAll()

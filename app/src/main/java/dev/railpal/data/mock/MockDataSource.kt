@@ -118,7 +118,7 @@ internal object MockTimetable {
     private val all: (MockNetwork.S) -> Boolean = { true }
 
     private val patterns = listOf(
-        Pattern("自強(3000)", MockNetwork.west, "1000", "4400", 6 * 60, 20 * 60, 60, 0.6, 2, 101, westMajor, "EMU3000"),
+        Pattern("自強3000", MockNetwork.west, "1000", "4400", 6 * 60, 20 * 60, 60, 0.6, 2, 101, westMajor, "EMU3000"),
         Pattern("自強", MockNetwork.west, "0930", "1210", 6 * 60 + 25, 21 * 60 + 25, 60, 0.62, 1, 161, westMajor),
         Pattern("莒光", MockNetwork.west, "0900", "4400", 7 * 60 + 15, 16 * 60 + 15, 180, 0.72, 2, 501, {
             it.major || it.id == "3430" || it.id == "1120"
@@ -127,7 +127,7 @@ internal object MockTimetable {
         Pattern("區間", MockNetwork.west, "1210", "3300", 6 * 60, 22 * 60, 60, 0.95, 1, 2101, all),
         Pattern("區間", MockNetwork.west, "3300", "4080", 5 * 60 + 50, 22 * 60 + 10, 40, 0.95, 1, 2301, all),
         Pattern("區間", MockNetwork.west, "4080", "4400", 5 * 60 + 40, 23 * 60, 30, 0.95, 1, 3101, all),
-        Pattern("自強(普悠瑪)", MockNetwork.east, "1000", "7000", 6 * 60 + 10, 20 * 60 + 10, 60, 0.68, 1, 201, westMajor),
+        Pattern("普悠瑪", MockNetwork.east, "1000", "7000", 6 * 60 + 10, 20 * 60 + 10, 60, 0.68, 1, 201, westMajor),
         Pattern("區間", MockNetwork.east, "1000", "7130", 5 * 60 + 40, 22 * 60 + 40, 60, 1.05, 1, 4101, all),
         Pattern("區間", MockNetwork.pingxi, "7360", "7336", 6 * 60 + 5, 20 * 60 + 5, 60, 1.7, 1, 4701, all),
         Pattern("區間", MockNetwork.liujia, "1210", "1194", 6 * 60, 23 * 60, 30, 1.3, 1, 1501, all),

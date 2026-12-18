@@ -19,7 +19,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         FavoriteTrainEntity::class,
         RouteUsageEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -35,7 +35,7 @@ abstract class AppDatabase : RoomDatabase() {
 
         fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "railpal.db")
-                .addMigrations(MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .fallbackToDestructiveMigration(true)
                 .build().also { instance = it }
         }
@@ -84,5 +84,26 @@ val MIGRATION_4_5_SQL: List<String> = listOf(
 val MIGRATION_4_5 = object : Migration(4, 5) {
     override fun migrate(db: SupportSQLiteDatabase) {
         MIGRATION_4_5_SQL.forEach { db.execSQL(it) }
+    }
+}
+
+/**
+ * v5 → v6：正規化既有時刻表快取（trips）與最愛車次（favorite_trains）的車種名稱：
+ * - 將舊版的「自強(3000)」「新自強」統一為「自強3000」
+ * - 將「普悠瑪(普悠瑪)」「自強(普悠瑪)」統一為「普悠瑪」，「太魯閣(太魯閣)」統一為「太魯閣」
+ * 一般自強、莒光、區間、區間快及所有最愛與歷史紀錄皆完整保留。
+ */
+val MIGRATION_5_6_SQL: List<String> = listOf(
+    "UPDATE `trips` SET `typeName` = '自強3000' WHERE `typeName` LIKE '%3000%' OR `typeName` LIKE '%新自強%'",
+    "UPDATE `trips` SET `typeName` = '普悠瑪' WHERE `typeName` LIKE '%普悠瑪%'",
+    "UPDATE `trips` SET `typeName` = '太魯閣' WHERE `typeName` LIKE '%太魯閣%'",
+    "UPDATE `favorite_trains` SET `typeName` = '自強3000' WHERE `typeName` LIKE '%3000%' OR `typeName` LIKE '%新自強%'",
+    "UPDATE `favorite_trains` SET `typeName` = '普悠瑪' WHERE `typeName` LIKE '%普悠瑪%'",
+    "UPDATE `favorite_trains` SET `typeName` = '太魯閣' WHERE `typeName` LIKE '%太魯閣%'",
+)
+
+val MIGRATION_5_6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        MIGRATION_5_6_SQL.forEach { db.execSQL(it) }
     }
 }

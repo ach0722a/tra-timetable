@@ -3,6 +3,8 @@ package dev.railpal.widget
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
+import dev.railpal.domain.TrainClass
+import dev.railpal.domain.normalizeTrainTypeName
 
 /**
  * 桌面小工具依實際尺寸自動切換的版面等級。
@@ -253,34 +255,29 @@ object WidgetThemeColors {
     val lateTextDay = Color(0xFFC62828)
     val lateTextNight = Color(0xFFFF8A8A)
 
-    // 車種膠囊配色（白字粗體膠囊）
-    val trainExpress = Color(0xFFC62828)       // 自強
-    val trainFastExpress = Color(0xFFB83227)   // 普悠瑪／太魯閣／新自強
-    val trainChukuang = Color(0xFFD97706)      // 莒光
-    val trainLocal = Color(0xFF1D6FD6)         // 區間／區間快
+    // 車種膠囊配色（白字粗體膠囊，對比度皆 ≥ 4.5:1，與全 App RailColors 一致）
+    val trainEmu3000 = Color(0xFF6D28D9)       // 自強3000（專屬靛紫）
+    val trainExpress = Color(0xFFC62828)       // 自強（暖紅）
+    val trainPuyuma = Color(0xFFAD1457)        // 普悠瑪（深緋紅）
+    val trainTaroko = Color(0xFFB83B1D)        // 太魯閣（橘赤）
+    val trainChukuang = Color(0xFFB45309)      // 莒光（琥珀橘）
+    val trainFastLocal = Color(0xFF1557B0)     // 區間快（深鈷藍）
+    val trainLocal = Color(0xFF1D6FD6)         // 區間（藍）
+    val trainOther = Color(0xFF475569)         // 其他
 
-    /** 依台鐵車種名稱正規化精簡標籤（適合 2×3 膠囊，不換行）。 */
-    fun trainTypeLabel(rawType: String): String {
-        val t = rawType.trim()
-        return when {
-            t.contains("3000") || t.contains("新自強") -> "新自強"
-            t.contains("普悠瑪") -> "普悠瑪"
-            t.contains("太魯閣") -> "太魯閣"
-            t.contains("自強") -> "自強"
-            t.contains("莒光") -> "莒光"
-            t.contains("區間快") -> "區間快"
-            t.contains("區間") -> "區間"
-            else -> t.substringBefore("(").ifBlank { "列車" }
-        }
-    }
+    /** 依台鐵車種名稱正規化精簡標籤（與全 App 一致：EMU3000 一律顯示「自強3000」、一般自強顯示「自強」）。 */
+    fun trainTypeLabel(rawType: String): String = normalizeTrainTypeName(rawType)
 
-    /** 依台鐵車種回傳高識別度膠囊底色。 */
-    fun trainTypeColor(rawType: String): Color = when {
-        rawType.contains("普悠瑪") || rawType.contains("太魯閣") || rawType.contains("新自強") || rawType.contains("3000") ->
-            trainFastExpress
-        rawType.contains("自強") -> trainExpress
-        rawType.contains("莒光") -> trainChukuang
-        else -> trainLocal
+    /** 依台鐵車種回傳高識別度膠囊底色（白字對比皆 ≥ 4.5:1）。 */
+    fun trainTypeColor(rawType: String): Color = when (TrainClass.from(rawType)) {
+        TrainClass.TZE_CHIANG_3000 -> trainEmu3000
+        TrainClass.TZE_CHIANG -> trainExpress
+        TrainClass.PUYUMA -> trainPuyuma
+        TrainClass.TAROKO -> trainTaroko
+        TrainClass.CHUKUANG -> trainChukuang
+        TrainClass.FAST_LOCAL -> trainFastLocal
+        TrainClass.LOCAL -> trainLocal
+        TrainClass.OTHER -> trainOther
     }
 
     /** 格式化準點／誤點狀態文字。 */

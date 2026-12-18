@@ -1,12 +1,20 @@
 package dev.railpal.ui
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import dev.railpal.domain.LocationOriginResolver
+import dev.railpal.domain.LocationPermissionAction
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -37,11 +45,35 @@ import androidx.lifecycle.LifecycleOwner
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
 
+    private val requestCoarseLocation = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            vm.applyColdStartLocation { fetchCoarseLocation(applicationContext) }
+        }
+    }
+
     @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        handleIntent(intent)
+        val openedForRoute = handleIntent(intent)
+        if (!openedForRoute && vm.claimColdStartLocation()) {
+            lifecycleScope.launch {
+                val granted = ContextCompat.checkSelfPermission(
+                    this@MainActivity,
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                ) == PackageManager.PERMISSION_GRANTED
+                val alreadyAsked = vm.hasAskedLocationPermission()
+                when (LocationOriginResolver.decidePermissionAction(granted, alreadyAsked)) {
+                    LocationPermissionAction.FETCH_NOW ->
+                        vm.applyColdStartLocation { fetchCoarseLocation(applicationContext) }
+                    LocationPermissionAction.REQUEST_ONCE -> {
+                        vm.markLocationPermissionAsked()
+                        requestCoarseLocation.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    }
+                    LocationPermissionAction.SKIP -> Unit
+                }
+            }
+        }
         // 只有 App 在前景時才更新即時資料
         lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) = vm.setForeground(true)
@@ -62,11 +94,13 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
     }
 
-    private fun handleIntent(intent: Intent?) {
-        val o = intent?.getStringExtra(EXTRA_ORIGIN) ?: return
-        val d = intent.getStringExtra(EXTRA_DEST) ?: return
+    private fun handleIntent(intent: Intent?): Boolean {
+        val o = intent?.getStringExtra(EXTRA_ORIGIN) ?: return false
+        val d = intent.getStringExtra(EXTRA_DEST) ?: return false
         intent.removeExtra(EXTRA_ORIGIN)
+        vm.markUserEditedStations()
         vm.searchRoute(o, d)
+        return true
     }
 
     companion object {

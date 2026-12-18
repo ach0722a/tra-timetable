@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
 import android.os.Build
+import android.os.CancellationSignal
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -74,8 +75,15 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
+import dev.railpal.domain.CoarseCoordinate
+import dev.railpal.domain.LocationOriginResolver
 import dev.railpal.domain.Station
 import dev.railpal.domain.StationTools
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicInteger
 
 /** 左欄最上面的「★ 常用」分類。 */
 const val FAVORITE_GROUP = "★ 常用"
@@ -421,4 +429,69 @@ fun lastKnownLocation(ctx: Context): Location? {
         add(LocationManager.PASSIVE_PROVIDER)
     }
     return providers.mapNotNull { p -> runCatching { lm.getLastKnownLocation(p) }.getOrNull() }.maxByOrNull { it.time }
+}
+
+/**
+ * 非同步取得手機大約位置（只用 ACCESS_COARSE_LOCATION，附帶約 3 秒逾時保護）。
+ * 座標只在本機記憶體中傳遞與計算，絕不寫入 log 或上傳網路。
+ */
+@SuppressLint("MissingPermission")
+suspend fun fetchCoarseLocation(
+    ctx: Context,
+    timeoutMs: Long = LocationOriginResolver.DEFAULT_TIMEOUT_MS,
+): CoarseCoordinate? = withContext(Dispatchers.IO) {
+    if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+        return@withContext null
+    }
+    // 若系統已有 5 分鐘內的快取粗略位置，直接回傳（0 等待、不阻塞首頁）
+    val cached = lastKnownLocation(ctx)
+    if (cached != null && kotlin.math.abs(System.currentTimeMillis() - cached.time) <= 5 * 60_000L) {
+        return@withContext CoarseCoordinate(cached.latitude, cached.longitude)
+    }
+    val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return@withContext cached?.let {
+        CoarseCoordinate(it.latitude, it.longitude)
+    }
+    val allProviders = runCatching { lm.allProviders.toSet() }.getOrDefault(emptySet())
+    val activeProviders = buildList {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && LocationManager.FUSED_PROVIDER in allProviders) {
+            add(LocationManager.FUSED_PROVIDER)
+        }
+        if (LocationManager.NETWORK_PROVIDER in allProviders && runCatching { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)) {
+            add(LocationManager.NETWORK_PROVIDER)
+        }
+        if (LocationManager.GPS_PROVIDER in allProviders && runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)) {
+            add(LocationManager.GPS_PROVIDER)
+        }
+    }
+
+    val fresh: Location? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && activeProviders.isNotEmpty()) {
+        val result = CompletableDeferred<Location?>()
+        val remaining = AtomicInteger(activeProviders.size)
+        val signals = ArrayList<CancellationSignal>(activeProviders.size)
+        for (provider in activeProviders) {
+            val sig = CancellationSignal()
+            signals += sig
+            try {
+                lm.getCurrentLocation(provider, sig, ctx.mainExecutor) { loc ->
+                    if (loc != null) {
+                        result.complete(loc)
+                    } else if (remaining.decrementAndGet() == 0) {
+                        result.complete(null)
+                    }
+                }
+            } catch (_: Throwable) {
+                if (remaining.decrementAndGet() == 0) result.complete(null)
+            }
+        }
+        try {
+            withTimeoutOrNull(timeoutMs) { result.await() }
+        } finally {
+            signals.forEach { runCatching { it.cancel() } }
+        }
+    } else {
+        null
+    }
+
+    val loc = fresh ?: cached ?: lastKnownLocation(ctx)
+    loc?.let { CoarseCoordinate(it.latitude, it.longitude) }
 }

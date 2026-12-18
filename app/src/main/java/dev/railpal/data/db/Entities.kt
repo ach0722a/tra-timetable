@@ -6,6 +6,7 @@ import androidx.room.PrimaryKey
 import dev.railpal.domain.Station
 import dev.railpal.domain.StopTime
 import dev.railpal.domain.Trip
+import dev.railpal.domain.normalizeTrainTypeName
 
 @Entity(tableName = "stations", primaryKeys = ["sourceId", "id"])
 data class StationEntity(
@@ -36,7 +37,7 @@ data class TripEntity(
 ) {
     fun toTrip() = Trip(
         trainNo = trainNo,
-        typeName = typeName,
+        typeName = normalizeTrainTypeName(typeName),
         direction = direction,
         stops = decodeStops(stops),
         note = note,

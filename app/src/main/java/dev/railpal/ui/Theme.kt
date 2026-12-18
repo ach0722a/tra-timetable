@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import dev.railpal.data.ThemeMode
 import dev.railpal.domain.FareClass
+import dev.railpal.domain.TrainClass
 
 /** 淺色青綠配色（預設）。顏色對比度由 ThemeContrastTest 檢查。 */
 object Palette {
@@ -81,15 +82,36 @@ fun RailPalTheme(mode: ThemeMode = ThemeMode.LIGHT, content: @Composable () -> U
 }
 
 object RailColors {
-    // 淺色背景上對比度皆 ≥ 4.5:1（ThemeContrastTest）
+    // 淺色背景上對比度皆 ≥ 4.5:1；車種膠囊底色與白字對比度皆 ≥ 4.5:1（ThemeTest 檢查）
     val onTime = Color(0xFF1A7A4A)
     val late = Color(0xFFC62828)
     val slightlyLate = Color(0xFF9A5800)
 
+    /** 自強3000（EMU3000）專屬靛紫色，與白字對比 7.10:1，與一般自強紅／區間藍／莒光橘一眼區分。 */
+    val trainEmu3000 = Color(0xFF6D28D9)
+    val trainTzeChiang = Color(0xFFC62828)
+    val trainPuyuma = Color(0xFFAD1457)
+    val trainTaroko = Color(0xFFB83B1D)
+    val trainChukuang = Color(0xFFB45309)
+    val trainFastLocal = Color(0xFF1557B0)
+    val trainLocal = Color(0xFF1D6FD6)
+    val trainOther = Color(0xFF475569)
+
+    fun trainClass(c: TrainClass): Color = when (c) {
+        TrainClass.TZE_CHIANG_3000 -> trainEmu3000
+        TrainClass.TZE_CHIANG -> trainTzeChiang
+        TrainClass.PUYUMA -> trainPuyuma
+        TrainClass.TAROKO -> trainTaroko
+        TrainClass.CHUKUANG -> trainChukuang
+        TrainClass.FAST_LOCAL -> trainFastLocal
+        TrainClass.LOCAL -> trainLocal
+        TrainClass.OTHER -> trainOther
+    }
+
     fun fareClass(c: FareClass): Color = when (c) {
-        FareClass.EXPRESS -> Color(0xFFB3261E)
-        FareClass.CHUKUANG -> Color(0xFF8A5A00)
-        FareClass.LOCAL -> Color(0xFF2B63A6)
+        FareClass.EXPRESS -> trainTzeChiang
+        FareClass.CHUKUANG -> trainChukuang
+        FareClass.LOCAL -> trainLocal
     }
 
     fun delay(min: Int): Color = when {

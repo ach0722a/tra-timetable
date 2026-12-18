@@ -516,7 +516,13 @@ class RouteWidget : GlanceAppWidget() {
                     modifier = GlanceModifier.fillMaxWidth().padding(top = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TrainIdentityGroup(row, spec.typeBadgeSp, spec.trainNoSp, showFullTransfer = false)
+                    TrainIdentityGroup(
+                        row = row,
+                        badgeSp = if (row.trainType.length >= 4) (spec.typeBadgeSp - 1).coerceAtLeast(10) else spec.typeBadgeSp,
+                        trainNoSp = spec.trainNoSp,
+                        showFullTransfer = false,
+                        compactBadge = row.trainType.length >= 4,
+                    )
                 }
             }
         }
@@ -576,7 +582,7 @@ class RouteWidget : GlanceAppWidget() {
                     .fillMaxWidth()
                     .background(bg)
                     .cornerRadius(14.dp)
-                    .padding(horizontal = 10.dp, vertical = spec.secondaryVerticalPaddingDp.dp)
+                    .padding(horizontal = if (spec.isWide) 10.dp else 9.dp, vertical = spec.secondaryVerticalPaddingDp.dp)
                     .clickable(openRoute),
             ) {
                 Row(
@@ -623,23 +629,27 @@ class RouteWidget : GlanceAppWidget() {
                         modifier = GlanceModifier.defaultWeight(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        val tightCompact = !spec.isWide && row.trainType.length >= 4
                         TrainIdentityGroup(
                             row = row,
-                            badgeSp = (spec.typeBadgeSp - 1).coerceAtLeast(10),
-                            trainNoSp = 13,
+                            badgeSp = if (tightCompact) 9 else (spec.typeBadgeSp - 1).coerceAtLeast(10),
+                            trainNoSp = if (tightCompact) 12 else 13,
                             showFullTransfer = spec.isWide,
                             compactTransfer = false,
+                            compactBadge = !spec.isWide,
                         )
                     }
                     if (!spec.isWide) {
+                        val tightCompact = row.trainType.length >= 4
                         Text(
                             text = "→${row.arr}",
                             style = TextStyle(
                                 color = GlancePalette.textSecondary,
-                                fontSize = 12.sp,
+                                fontSize = if (tightCompact) 11.sp else 12.sp,
                                 fontWeight = FontWeight.Medium,
                             ),
                             maxLines = 1,
+                            modifier = GlanceModifier.padding(start = 2.dp),
                         )
                     }
                 }
@@ -654,6 +664,7 @@ class RouteWidget : GlanceAppWidget() {
         trainNoSp: Int,
         showFullTransfer: Boolean,
         compactTransfer: Boolean = false,
+        compactBadge: Boolean = false,
     ) {
         if (row.isFavoriteTrain) {
             Text(
@@ -664,10 +675,10 @@ class RouteWidget : GlanceAppWidget() {
                     fontWeight = FontWeight.Bold,
                 ),
                 maxLines = 1,
-                modifier = GlanceModifier.padding(end = 3.dp),
+                modifier = GlanceModifier.padding(end = if (compactBadge) 2.dp else 3.dp),
             )
         }
-        TrainTypePill(row.trainType, badgeSp)
+        TrainTypePill(row.trainType, badgeSp, compact = compactBadge)
         if (row.trainNo.isNotBlank()) {
             Text(
                 text = row.trainNo,
@@ -677,7 +688,7 @@ class RouteWidget : GlanceAppWidget() {
                     fontWeight = FontWeight.Bold,
                 ),
                 maxLines = 1,
-                modifier = GlanceModifier.padding(start = 5.dp),
+                modifier = GlanceModifier.padding(start = if (compactBadge) 3.dp else 5.dp),
             )
         }
         if (row.transfer && (showFullTransfer || compactTransfer)) {
@@ -708,13 +719,13 @@ class RouteWidget : GlanceAppWidget() {
     }
 
     @Composable
-    private fun TrainTypePill(trainType: String, fontSp: Int) {
+    private fun TrainTypePill(trainType: String, fontSp: Int, compact: Boolean = false) {
         val bg = FixedColorProvider(WidgetThemeColors.trainTypeColor(trainType))
         Box(
             modifier = GlanceModifier
                 .background(bg)
                 .cornerRadius(6.dp)
-                .padding(horizontal = 6.dp, vertical = 1.dp),
+                .padding(horizontal = if (compact) 4.dp else 6.dp, vertical = 1.dp),
         ) {
             Text(
                 text = trainType,

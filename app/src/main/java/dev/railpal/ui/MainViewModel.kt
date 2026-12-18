@@ -29,11 +29,14 @@ import dev.railpal.data.db.FavoriteEntity
 import dev.railpal.data.db.FavoriteStationEntity
 import dev.railpal.data.db.FavoriteTrainEntity
 import dev.railpal.data.db.RouteUsageEntity
+import dev.railpal.domain.CoarseCoordinate
 import dev.railpal.domain.DayType
 import dev.railpal.domain.FareClass
 import dev.railpal.domain.Journey
+import dev.railpal.domain.LocationOriginResolver
 import dev.railpal.domain.Station
 import dev.railpal.domain.TimeParser
+import dev.railpal.domain.TrainClass
 import dev.railpal.domain.WidgetRule
 import dev.railpal.widget.RouteWidget
 import dev.railpal.widget.WidgetState
@@ -53,7 +56,15 @@ import java.time.format.DateTimeFormatter
 
 enum class Screen { HOME, RESULTS, DETAIL, SETTINGS, BOARD, MAP, FAVORITES }
 enum class TimeMode(val label: String) { DEPART("出發時間"), ARRIVE("抵達時間") }
-enum class TypeFilter(val label: String) { ALL("全部車種"), RESERVED("對號列車"), LOCAL("區間車") }
+enum class TypeFilter(val label: String) {
+    ALL("全部車種"),
+    TZE_CHIANG_3000("自強3000"),
+    TZE_CHIANG("一般自強"),
+    PUYUMA_TAROKO("普悠瑪／太魯閣"),
+    CHUKUANG("莒光"),
+    RESERVED("對號列車"),
+    LOCAL("區間車"),
+}
 enum class TransferMode(val label: String) { DIRECT("直達"), WITH_TRANSFER("含轉乘") }
 
 /** 常用路線卡片。[upcoming] 為 null 表示還在算；[failed] 表示本機資料也拿不到（顯示「稍後重試」）。 */
@@ -126,6 +137,12 @@ data class UiState(
     companion object {
         fun matchesType(j: Journey, f: TypeFilter): Boolean = when (f) {
             TypeFilter.ALL -> true
+            TypeFilter.TZE_CHIANG_3000 -> j.legs.all { it.trip.trainClass == TrainClass.TZE_CHIANG_3000 }
+            TypeFilter.TZE_CHIANG -> j.legs.all { it.trip.trainClass == TrainClass.TZE_CHIANG }
+            TypeFilter.PUYUMA_TAROKO -> j.legs.all {
+                it.trip.trainClass == TrainClass.PUYUMA || it.trip.trainClass == TrainClass.TAROKO
+            }
+            TypeFilter.CHUKUANG -> j.legs.all { it.trip.trainClass == TrainClass.CHUKUANG }
             TypeFilter.RESERVED -> j.legs.all { it.trip.fareClass != FareClass.LOCAL }
             TypeFilter.LOCAL -> j.legs.all { it.trip.fareClass == FareClass.LOCAL }
         }
@@ -171,6 +188,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Activity 是否在前景（由 MainActivity 的生命週期設定）。 */
     private val foreground = MutableStateFlow(false)
 
+    /** 使用者是否已經手動變更過出發／抵達站（或從 Widget 指定路線）；為 true 時絕不讓冷啟動定位覆蓋。 */
+    @Volatile private var userEditedStations = false
+
+    /** 冷啟動定位只於本次 App 啟動執行一次（頁面切換回首頁或旋轉螢幕不重跑）。 */
+    @Volatile private var coldStartLocationClaimed = false
+
+    private var initialSetupJob: Job? = null
+
     fun setForeground(v: Boolean) {
         foreground.value = v
         if (v) {
@@ -181,7 +206,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         _state.update { it.copy(todayDayType = repo.dayType()) }
-        viewModelScope.launch {
+        initialSetupJob = viewModelScope.launch {
             repo.seedDefaults()
             repo.seedFavoriteStations()
             reloadSource().join()
@@ -331,9 +356,62 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(favoriteTrainStatuses = statuses) }
     }
 
-    fun setOrigin(s: Station) = _state.update { it.copy(origin = s) }
-    fun setDest(s: Station) = _state.update { it.copy(dest = s) }
-    fun swap() = _state.update { it.copy(origin = it.dest, dest = it.origin) }
+    fun setOrigin(s: Station) {
+        userEditedStations = true
+        _state.update { it.copy(origin = s) }
+    }
+
+    fun setDest(s: Station) {
+        userEditedStations = true
+        _state.update { it.copy(dest = s) }
+    }
+
+    fun swap() {
+        userEditedStations = true
+        _state.update { it.copy(origin = it.dest, dest = it.origin) }
+    }
+
+    fun markUserEditedStations() {
+        userEditedStations = true
+    }
+
+    /** 標記冷啟動定位已啟動；同一次冷啟動僅回傳一次 true。 */
+    fun claimColdStartLocation(): Boolean = synchronized(this) {
+        if (coldStartLocationClaimed || userEditedStations) false
+        else {
+            coldStartLocationClaimed = true
+            true
+        }
+    }
+
+    suspend fun hasAskedLocationPermission(): Boolean = repo.settings.locationPermissionAsked()
+
+    fun markLocationPermissionAsked() = viewModelScope.launch { repo.settings.markLocationPermissionAsked() }
+
+    /**
+     * 冷啟動非同步定位預設出發站與目的地：
+     * - 等內建車站與常用車站預設值載入完畢後於背景執行（逾時約 3 秒自動放棄）
+     * - 常用車站 5 km 內優先；若為常用車站，目的地自動帶出上次從該站出發的歷史紀錄（無紀錄則留空）
+     * - 若使用者已手動改站則直接放棄，絕不覆蓋。
+     */
+    fun applyColdStartLocation(fetchLocation: suspend () -> CoarseCoordinate?) = viewModelScope.launch {
+        initialSetupJob?.join()
+        if (userEditedStations) return@launch
+        val stations = _state.value.stations.ifEmpty { runCatching { repo.stations() }.getOrDefault(emptyList()) }
+        val favIds = runCatching { repo.favoriteStations.ids().toSet() }.getOrDefault(emptySet())
+        val resolved = LocationOriginResolver.resolveWithTimeout(
+            timeoutMs = LocationOriginResolver.DEFAULT_TIMEOUT_MS,
+            fetchLocation = fetchLocation,
+            stations = stations,
+            favoriteStationIds = favIds,
+            currentDest = _state.value.dest,
+            lastDestIdForOrigin = { oId -> repo.lastDestFromOrigin(oId) },
+            isManuallyEdited = { userEditedStations },
+        ) ?: return@launch
+        _state.update { s ->
+            if (userEditedStations) s else s.copy(origin = resolved.origin, dest = resolved.dest)
+        }
+    }
     fun setDate(d: LocalDate) = _state.update { it.copy(date = d) }
     fun setTime(m: Int?) = _state.update { it.copy(timeMinutes = m) }
     fun setNow() = _state.update { it.copy(timeMinutes = null, date = TraRepository.now().toLocalDate()) }
@@ -345,6 +423,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun consumeMessage() = _state.update { it.copy(message = null) }
 
     fun searchRoute(originId: String, destId: String) = viewModelScope.launch {
+        userEditedStations = true
         val stations = _state.value.stations.ifEmpty { runCatching { repo.stations() }.getOrDefault(emptyList()) }
         val o = stations.firstOrNull { it.id == originId } ?: return@launch
         val d = stations.firstOrNull { it.id == destId } ?: return@launch
@@ -548,7 +627,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val j = o.journey
                 val first = j.legs.first().trip
                 append("${TimeParser.format(j.departure)} → ${TimeParser.format(j.arrival)}　")
-                append(j.legs.joinToString("＋") { "${it.trip.typeName} ${it.trip.trainNo}" })
+                append(j.legs.joinToString("＋") { "${it.trip.displayTypeName} ${it.trip.trainNo}" })
                 if (!j.isDirect) append("（${j.transferStationIds.joinToString("、") { names[it] ?: it }} 轉）")
                 live[first.trainNo]?.let { append("　${it.delayText}") }
                 o.fare?.let { append("　$${it}${if (o.fareApprox) " 約" else ""}") }

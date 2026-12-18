@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -86,7 +88,7 @@ fun rowStatus(o: JourneyOption, live: TrainLive?, isToday: Boolean, nowMin: Int)
 fun fareLabel(o: JourneyOption, faresPending: Boolean): String =
     o.fare?.let { (if (o.fareApprox) "約" else "") + "$$it" } ?: if (faresPending) "查價中" else "—"
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ResultsScreen(
     state: UiState,
@@ -190,7 +192,7 @@ fun ResultsScreen(
                             {
                                 vm.toggleFavoriteTrain(
                                     trainNo = firstTrip.trainNo,
-                                    typeName = firstTrip.typeName,
+                                    typeName = firstTrip.displayTypeName,
                                     originId = res.originId,
                                     originName = names[res.originId] ?: res.originId,
                                     destId = res.destId,
@@ -219,7 +221,10 @@ fun ResultsScreen(
         ModalBottomSheet(onDismissRequest = { showFilter = false }) {
             Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("車種", style = MaterialTheme.typography.titleSmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     TypeFilter.entries.forEach { f -> FilterChip(state.typeFilter == f, { vm.setType(f) }, label = { Text(f.label) }) }
                 }
                 Text("轉乘", style = MaterialTheme.typography.titleSmall)
@@ -253,16 +258,19 @@ private fun ResultRow(
             .padding(start = 10.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.width(70.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier.width(76.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             j.legs.forEach { leg ->
-                Text(
-                    leg.trip.typeName.substringBefore("("),
-                    color = if (faded) main else RailColors.fareClass(leg.trip.fareClass),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
+                TrainTypePill(
+                    trainClass = leg.trip.trainClass,
+                    label = leg.trip.displayTypeName,
+                    faded = faded,
+                    fontSize = 11.sp,
                 )
-                Text(leg.trip.trainNo, color = if (faded) main else MaterialTheme.colorScheme.tertiary, fontSize = 16.sp)
+                Text(leg.trip.trainNo, color = if (faded) main else MaterialTheme.colorScheme.tertiary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
             }
         }
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -289,7 +297,7 @@ private fun ResultRow(
             fontSize = 14.sp,
             fontWeight = if (st.color != null) FontWeight.Bold else FontWeight.Normal,
             textAlign = TextAlign.Center,
-            modifier = Modifier.width(56.dp),
+            modifier = Modifier.width(52.dp),
         )
         Text(
             fareLabel(o, faresPending),
@@ -297,10 +305,10 @@ private fun ResultRow(
             fontSize = 15.sp,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.End,
-            modifier = Modifier.width(54.dp),
+            modifier = Modifier.width(50.dp),
         )
         if (onToggleFavoriteTrain != null) {
-            IconButton(onClick = onToggleFavoriteTrain, modifier = Modifier.width(38.dp)) {
+            IconButton(onClick = onToggleFavoriteTrain, modifier = Modifier.width(36.dp)) {
                 Icon(
                     if (isFavoriteTrain) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                     if (isFavoriteTrain) "從最愛車次移除" else "加入最愛車次",

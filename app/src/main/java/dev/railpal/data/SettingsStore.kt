@@ -51,6 +51,7 @@ class SettingsStore(private val context: Context) {
     private val workdayDestNameKey = stringPreferencesKey("workday_dest_name")
     private val workdayCustomizedKey = booleanPreferencesKey("workday_customized")
     private val lastWidgetDayKey = stringPreferencesKey("last_widget_day_state")
+    private val locationPermissionAskedKey = booleanPreferencesKey("location_permission_asked")
 
     val settings: Flow<AppSettings> = context.settingsStore.data.map {
         AppSettings(
@@ -93,4 +94,8 @@ class SettingsStore(private val context: Context) {
     suspend fun lastWidgetDayState(): String? = context.settingsStore.data.first()[lastWidgetDayKey]
 
     suspend fun setLastWidgetDayState(state: String) = context.settingsStore.edit { it[lastWidgetDayKey] = state }
+
+    suspend fun locationPermissionAsked(): Boolean = context.settingsStore.data.first()[locationPermissionAskedKey] ?: false
+
+    suspend fun markLocationPermissionAsked() = context.settingsStore.edit { it[locationPermissionAskedKey] = true }
 }

@@ -16,29 +16,56 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.railpal.domain.TrainClass
 import dev.railpal.domain.TrainLive
-import dev.railpal.domain.delayText
 import dev.railpal.domain.Trip
+import dev.railpal.domain.delayText
+import dev.railpal.domain.normalizeTrainTypeName
+
+/** 全 App 統一車種膠囊標籤（自強3000 採專屬靛紫色，一般自強採暖紅色，不換行）。 */
+@Composable
+fun TrainTypePill(
+    trainClass: TrainClass,
+    label: String = trainClass.label,
+    faded: Boolean = false,
+    fontSize: TextUnit = 12.sp,
+    modifier: Modifier = Modifier,
+) {
+    val bg = if (faded) MaterialTheme.colorScheme.outline.copy(alpha = 0.22f) else RailColors.trainClass(trainClass)
+    val fg = if (faded) MaterialTheme.colorScheme.outline else Color.White
+    Text(
+        text = label,
+        color = fg,
+        fontSize = fontSize,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        softWrap = false,
+        modifier = modifier
+            .background(bg, RoundedCornerShape(6.dp))
+            .padding(horizontal = if (fontSize.value <= 11f) 5.dp else 6.dp, vertical = 1.dp),
+    )
+}
 
 @Composable
 fun TrainBadge(trip: Trip, modifier: Modifier = Modifier) {
-    val c = RailColors.fareClass(trip.fareClass)
+    TrainBadge(typeName = trip.displayTypeName, trainNo = trip.trainNo, modifier = modifier)
+}
+
+@Composable
+fun TrainBadge(typeName: String, trainNo: String, modifier: Modifier = Modifier) {
+    val label = normalizeTrainTypeName(typeName)
+    val cls = TrainClass.from(label)
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        TrainTypePill(trainClass = cls, label = label)
         Text(
-            trip.typeName,
-            color = Color.White,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier
-                .background(c, RoundedCornerShape(6.dp))
-                .padding(horizontal = 6.dp, vertical = 1.dp),
-        )
-        Text(
-            " ${trip.trainNo}",
+            " $trainNo",
             style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
         )
     }
 }

@@ -7,6 +7,7 @@ import dev.railpal.widget.WidgetLayoutSpec
 import dev.railpal.widget.WidgetThemeColors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -87,8 +88,11 @@ class WidgetLayoutSpecTest {
     }
 
     @Test fun trainTypeLabelsColorsAndStatusFormatting() {
-        assertEquals("新自強", WidgetThemeColors.trainTypeLabel("自強(3000)"))
+        assertEquals("自強3000", WidgetThemeColors.trainTypeLabel("自強(3000)"))
+        assertEquals("自強3000", WidgetThemeColors.trainTypeLabel("自強(3000)(EMU3000 型電車)"))
+        assertEquals("自強3000", WidgetThemeColors.trainTypeLabel("新自強"))
         assertEquals("自強", WidgetThemeColors.trainTypeLabel("自強(推拉式)"))
+        assertEquals("自強", WidgetThemeColors.trainTypeLabel("自強(DMU3100 型柴聯)"))
         assertEquals("普悠瑪", WidgetThemeColors.trainTypeLabel("普悠瑪"))
         assertEquals("太魯閣", WidgetThemeColors.trainTypeLabel("太魯閣"))
         assertEquals("莒光", WidgetThemeColors.trainTypeLabel("莒光"))
@@ -96,12 +100,15 @@ class WidgetLayoutSpecTest {
         assertEquals("區間", WidgetThemeColors.trainTypeLabel("區間車"))
 
         assertEquals(WidgetThemeColors.trainExpress, WidgetThemeColors.trainTypeColor("自強"))
-        assertEquals(WidgetThemeColors.trainFastExpress, WidgetThemeColors.trainTypeColor("自強(3000)"))
-        assertEquals(WidgetThemeColors.trainFastExpress, WidgetThemeColors.trainTypeColor("普悠瑪"))
-        assertEquals(WidgetThemeColors.trainFastExpress, WidgetThemeColors.trainTypeColor("太魯閣"))
+        assertEquals(WidgetThemeColors.trainEmu3000, WidgetThemeColors.trainTypeColor("自強3000"))
+        assertEquals(WidgetThemeColors.trainEmu3000, WidgetThemeColors.trainTypeColor("自強(3000)"))
+        assertEquals(WidgetThemeColors.trainEmu3000, WidgetThemeColors.trainTypeColor("新自強"))
+        assertNotEquals(WidgetThemeColors.trainEmu3000, WidgetThemeColors.trainExpress)
+        assertEquals(WidgetThemeColors.trainPuyuma, WidgetThemeColors.trainTypeColor("普悠瑪"))
+        assertEquals(WidgetThemeColors.trainTaroko, WidgetThemeColors.trainTypeColor("太魯閣"))
         assertEquals(WidgetThemeColors.trainChukuang, WidgetThemeColors.trainTypeColor("莒光"))
         assertEquals(WidgetThemeColors.trainLocal, WidgetThemeColors.trainTypeColor("區間"))
-        assertEquals(WidgetThemeColors.trainLocal, WidgetThemeColors.trainTypeColor("區間快"))
+        assertEquals(WidgetThemeColors.trainFastLocal, WidgetThemeColors.trainTypeColor("區間快"))
 
         assertEquals("準點", WidgetThemeColors.statusText(null))
         assertEquals("準點", WidgetThemeColors.statusText(0))

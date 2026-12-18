@@ -249,12 +249,7 @@ fun FavoriteTrainCard(
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "${fav.typeName.substringBefore("(")} ${fav.trainNo}",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                    TrainBadge(typeName = status.displayTypeName, trainNo = fav.trainNo)
                     Spacer(Modifier.width(8.dp))
                     Text("${fav.originName} → ${fav.destName}", style = MaterialTheme.typography.bodyMedium)
                 }

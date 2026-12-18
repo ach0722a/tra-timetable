@@ -107,6 +107,8 @@ def compact_timetable(src, out, meta):
                 "TrainInfo": {
                     "TrainNo": info.get("TrainNo", ""),
                     "Direction": info.get("Direction", 0),
+                    **({"TrainTypeID": info["TrainTypeID"]} if info.get("TrainTypeID") else {}),
+                    **({"TrainTypeCode": info["TrainTypeCode"]} if info.get("TrainTypeCode") else {}),
                     "TrainTypeName": {"Zh_tw": (info.get("TrainTypeName") or {}).get("Zh_tw", "")},
                     **({"Note": info["Note"]} if info.get("Note") else {}),
                 },

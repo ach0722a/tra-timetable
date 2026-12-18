@@ -5,6 +5,7 @@ import dev.railpal.data.db.FavoriteTrainEntity
 import dev.railpal.data.db.RouteUsageEntity
 import dev.railpal.domain.DayType
 import dev.railpal.domain.WidgetRule
+import dev.railpal.domain.normalizeTrainTypeName
 
 /** 一條路線（我的最愛卡片、Widget 用）。[favoriteId] 不是最愛時為 null。 */
 data class RouteRef(
@@ -129,7 +130,7 @@ class FavoriteTrains(private val store: FavoriteTrainStore) {
         store.insert(
             FavoriteTrainEntity(
                 trainNo = trainNo,
-                typeName = typeName,
+                typeName = normalizeTrainTypeName(typeName),
                 originId = originId,
                 originName = originName,
                 destId = destId,

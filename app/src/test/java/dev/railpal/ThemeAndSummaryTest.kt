@@ -8,12 +8,15 @@ import dev.railpal.data.RouteRef
 import dev.railpal.data.ThemeMode
 import dev.railpal.data.TimetableKind
 import dev.railpal.data.Upcoming
+import dev.railpal.domain.TrainClass
 import dev.railpal.ui.Palette
 import dev.railpal.ui.PinnedSummary
 import dev.railpal.ui.RailColors
 import dev.railpal.ui.useDarkTheme
+import dev.railpal.widget.WidgetThemeColors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -42,6 +45,33 @@ class ThemeTest {
         }
         // 標題列與主按鈕：白色粗體大字，≥ 3:1
         assertTrue(contrast(Color.White, Palette.teal) >= 3.0)
+    }
+
+    @Test fun trainBadgeColorsDistinctAndMeetContrastRatio() {
+        val emu3000 = RailColors.trainClass(TrainClass.TZE_CHIANG_3000)
+        val regularTz = RailColors.trainClass(TrainClass.TZE_CHIANG)
+        val chukuang = RailColors.trainClass(TrainClass.CHUKUANG)
+        val local = RailColors.trainClass(TrainClass.LOCAL)
+        val puyuma = RailColors.trainClass(TrainClass.PUYUMA)
+        val taroko = RailColors.trainClass(TrainClass.TAROKO)
+
+        // 自強3000 與一般自強、區間、莒光、普悠瑪、太魯閣顏色完全區分
+        assertNotEquals(emu3000, regularTz)
+        assertNotEquals(emu3000, chukuang)
+        assertNotEquals(emu3000, local)
+        assertNotEquals(emu3000, puyuma)
+        assertNotEquals(emu3000, taroko)
+
+        // 全車種白字膠囊對比度 ≥ 4.5:1，且與 Widget 配色一致
+        for (cls in TrainClass.entries) {
+            val c = RailColors.trainClass(cls)
+            val ratio = contrast(Color.White, c)
+            assertTrue("${cls.label} 白字對比度 $ratio 應 ≥ 4.5", ratio >= 4.5)
+            assertEquals(c, WidgetThemeColors.trainTypeColor(cls.label))
+        }
+        // 自強3000 在淺色與深色卡片上皆具清晰識別度
+        assertTrue(contrast(emu3000, WidgetThemeColors.cardDay) >= 4.5)
+        assertTrue(contrast(Color.White, WidgetThemeColors.trainEmu3000) >= 4.5)
     }
 }
 

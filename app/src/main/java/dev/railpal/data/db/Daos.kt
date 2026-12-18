@@ -71,6 +71,10 @@ interface HistoryDao {
     @Query("SELECT * FROM history WHERE originId = :o AND destId = :d")
     suspend fun find(o: String, d: String): HistoryEntity?
 
+    /** 某出發站最近一次查詢紀錄（冷啟動依位置自動帶出目的地用）。 */
+    @Query("SELECT * FROM history WHERE originId = :originId ORDER BY lastUsed DESC LIMIT 1")
+    suspend fun lastFromOrigin(originId: String): HistoryEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(h: HistoryEntity)
 

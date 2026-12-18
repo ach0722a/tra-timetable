@@ -98,7 +98,7 @@ fun DetailScreen(
                         onClick = {
                             vm.toggleFavoriteTrain(
                                 trainNo = directLeg.trip.trainNo,
-                                typeName = directLeg.trip.typeName,
+                                typeName = directLeg.trip.displayTypeName,
                                 originId = directLeg.from.stationId,
                                 originName = names[directLeg.from.stationId] ?: directLeg.from.stationId,
                                 destId = directLeg.to.stationId,
@@ -156,7 +156,7 @@ fun DetailScreen(
                         onToggleFavoriteTrain = {
                             vm.toggleFavoriteTrain(
                                 trainNo = leg.trip.trainNo,
-                                typeName = leg.trip.typeName,
+                                typeName = leg.trip.displayTypeName,
                                 originId = leg.from.stationId,
                                 originName = names[leg.from.stationId] ?: leg.from.stationId,
                                 destId = leg.to.stationId,

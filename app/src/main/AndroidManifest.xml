@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- 選站畫面「找最近的車站」：只有按下定位鈕時才要求，只需大概位置 -->
+    <!-- 冷啟動預設出發站與選站畫面「找最近的車站」：僅要求大約位置，座標只在本機記憶體計算、不上傳也不記 log -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
     <!-- Android 11+ 套件可見性：偵測官方台鐵e訂通是否已安裝 -->

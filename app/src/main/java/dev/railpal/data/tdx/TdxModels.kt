@@ -9,6 +9,7 @@ import dev.railpal.domain.RawStop
 import dev.railpal.domain.Station
 import dev.railpal.domain.TimeParser
 import dev.railpal.domain.Trip
+import dev.railpal.domain.normalizeTrainTypeName
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -37,6 +38,8 @@ data class TdxStationResponse(@SerialName("Stations") val stations: List<TdxStat
 data class TdxTrainInfo(
     @SerialName("TrainNo") val trainNo: String = "",
     @SerialName("Direction") val direction: Int = 0,
+    @SerialName("TrainTypeID") val typeId: String? = null,
+    @SerialName("TrainTypeCode") val typeCode: String? = null,
     @SerialName("TrainTypeName") val typeName: TdxName = TdxName(),
     @SerialName("Note") val note: String? = null,
     @SerialName("SuspendedFlag") val suspended: Int = 0,
@@ -173,7 +176,7 @@ object TdxMapper {
         return if (stops.size < 2 || tt.info.trainNo.isBlank()) null
         else Trip(
             trainNo = tt.info.trainNo.trim(),
-            typeName = cleanTypeName(tt.info.typeName.zh.orEmpty()),
+            typeName = cleanTypeName(tt.info.typeName.zh.orEmpty(), tt.info.typeCode, tt.info.typeId),
             direction = tt.info.direction,
             stops = stops,
             note = tt.info.note.orEmpty(),
@@ -213,19 +216,9 @@ object TdxMapper {
 
     fun fareTableRows(body: String): Map<String, String> = json.decodeFromString<TdxBundledFares>(body).fares
 
-    private val typeRegex = Regex("""^([^(（]+)(?:[(（]([^)）]*)[)）])?""")
-
-    /** "自強(3000)(EMU3000 型電車)" → "自強(3000)"；"自強(推拉式自強號且無自行車車廂)" → "自強"。 */
-    fun cleanTypeName(name: String): String {
-        val m = typeRegex.find(name.trim()) ?: return name.trim().ifEmpty { "列車" }
-        val base = m.groupValues[1].trim()
-        val inner = m.groupValues[2].trim()
-        return when {
-            base.isEmpty() -> "列車"
-            inner.isNotEmpty() && inner.length <= 5 -> "$base($inner)"
-            else -> base
-        }
-    }
+    /** "自強(3000)(EMU3000 型電車)" → "自強3000"；"自強(推拉式自強號且無自行車車廂)" → "自強"；"普悠瑪(普悠瑪)" → "普悠瑪"。 */
+    fun cleanTypeName(name: String, typeCode: String? = null, typeId: String? = null): String =
+        normalizeTrainTypeName(name, typeCode, typeId)
 
     fun liveBoard(body: String): List<LiveEntry> =
         json.decodeFromString<TdxLiveResponse>(body).boards.map {

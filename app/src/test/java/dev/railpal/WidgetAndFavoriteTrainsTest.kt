@@ -167,6 +167,13 @@ class WidgetAndFavoriteTrainsTest {
 
         assertFalse(mgr.toggle("2213", "區間車", "1210", "新竹", "3370", "花壇"))
         assertTrue(mgr.list().isEmpty())
+
+        // 最愛車次儲存與顯示自動正規化為自強3000
+        assertTrue(mgr.toggle("143", "自強(3000)", "1000", "臺北", "3300", "臺中"))
+        val emuFav = mgr.list().single()
+        assertEquals("自強3000", emuFav.typeName)
+        val emuStatus = FavoriteTrainStatus(emuFav, option = null, TimetableKind.DAILY, LoadState.READY)
+        assertEquals("自強3000", emuStatus.displayTypeName)
     }
 
     @Test fun autoLearnerCountsByDayTypeAndClears() = runTest {

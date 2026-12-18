@@ -59,17 +59,57 @@ class FilterAndFareTest {
     }
 
     private fun trip(no: String, type: String) = Trip(no, type, 0, listOf(StopTime("A", 600, 600), StopTime("B", 650, 651), StopTime("C", 700, 700)))
+    private val emu3000 = Journey(listOf(Leg(trip("108", "自強3000"), 0, 2)))
     private val express = Journey(listOf(Leg(trip("101", "自強"), 0, 2)))
+    private val puyuma = Journey(listOf(Leg(trip("107", "普悠瑪"), 0, 2)))
+    private val taroko = Journey(listOf(Leg(trip("217", "太魯閣"), 0, 2)))
+    private val chukuang = Journey(listOf(Leg(trip("501", "莒光"), 0, 2)))
     private val local = Journey(listOf(Leg(trip("2203", "區間"), 0, 2)))
+    private val fastLocal = Journey(listOf(Leg(trip("1004", "區間快"), 0, 2)))
     private val mixed = Journey(listOf(Leg(trip("103", "自強"), 0, 1), Leg(trip("2205", "區間快"), 1, 2)))
 
     @Test fun typeFilter() {
+        // 全部車種
+        listOf(emu3000, express, puyuma, taroko, chukuang, local, fastLocal, mixed).forEach {
+            assertTrue(UiState.matchesType(it, TypeFilter.ALL))
+        }
+        // 自強3000：僅匹配自強3000，不含一般自強／普悠瑪／太魯閣／區間
+        assertTrue(UiState.matchesType(emu3000, TypeFilter.TZE_CHIANG_3000))
+        assertFalse(UiState.matchesType(express, TypeFilter.TZE_CHIANG_3000))
+        assertFalse(UiState.matchesType(puyuma, TypeFilter.TZE_CHIANG_3000))
+        assertFalse(UiState.matchesType(taroko, TypeFilter.TZE_CHIANG_3000))
+        assertFalse(UiState.matchesType(local, TypeFilter.TZE_CHIANG_3000))
+
+        // 一般自強：僅匹配一般自強，不含自強3000／普悠瑪／太魯閣
+        assertTrue(UiState.matchesType(express, TypeFilter.TZE_CHIANG))
+        assertFalse(UiState.matchesType(emu3000, TypeFilter.TZE_CHIANG))
+        assertFalse(UiState.matchesType(puyuma, TypeFilter.TZE_CHIANG))
+        assertFalse(UiState.matchesType(taroko, TypeFilter.TZE_CHIANG))
+
+        // 普悠瑪／太魯閣
+        assertTrue(UiState.matchesType(puyuma, TypeFilter.PUYUMA_TAROKO))
+        assertTrue(UiState.matchesType(taroko, TypeFilter.PUYUMA_TAROKO))
+        assertFalse(UiState.matchesType(emu3000, TypeFilter.PUYUMA_TAROKO))
+        assertFalse(UiState.matchesType(express, TypeFilter.PUYUMA_TAROKO))
+
+        // 莒光
+        assertTrue(UiState.matchesType(chukuang, TypeFilter.CHUKUANG))
+        assertFalse(UiState.matchesType(express, TypeFilter.CHUKUANG))
+
+        // 對號列車：涵蓋所有非區間車種（自強3000、一般自強、普悠瑪、太魯閣、莒光）
+        assertTrue(UiState.matchesType(emu3000, TypeFilter.RESERVED))
         assertTrue(UiState.matchesType(express, TypeFilter.RESERVED))
+        assertTrue(UiState.matchesType(puyuma, TypeFilter.RESERVED))
+        assertTrue(UiState.matchesType(taroko, TypeFilter.RESERVED))
+        assertTrue(UiState.matchesType(chukuang, TypeFilter.RESERVED))
         assertFalse(UiState.matchesType(local, TypeFilter.RESERVED))
-        assertTrue(UiState.matchesType(local, TypeFilter.LOCAL))
-        assertFalse(UiState.matchesType(mixed, TypeFilter.LOCAL))
         assertFalse(UiState.matchesType(mixed, TypeFilter.RESERVED))
-        assertTrue(UiState.matchesType(mixed, TypeFilter.ALL))
+
+        // 區間車
+        assertTrue(UiState.matchesType(local, TypeFilter.LOCAL))
+        assertTrue(UiState.matchesType(fastLocal, TypeFilter.LOCAL))
+        assertFalse(UiState.matchesType(emu3000, TypeFilter.LOCAL))
+        assertFalse(UiState.matchesType(mixed, TypeFilter.LOCAL))
     }
 
     @Test fun rowStatusReflectsLivePosition() {
