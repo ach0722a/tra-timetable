@@ -119,7 +119,7 @@ private fun BoardRow(e: BoardEntry, names: Map<String, String>, live: dev.railpa
         )
         val (txt, color) = when {
             passed -> "已過站" to MaterialTheme.colorScheme.outline
-            live == null -> (if (time < nowMin) "已開出" else "") to MaterialTheme.colorScheme.outline
+            live == null -> if (time < nowMin) "已開出" to MaterialTheme.colorScheme.outline else "準點" to RailColors.onTime
             live.status == TrainStationStatus.AT_STATION && pos == e.stopIndex -> "停靠中" to MaterialTheme.colorScheme.primary
             live.delayMinutes > 0 -> "晚${live.delayMinutes}分" to RailColors.late
             else -> "準點" to RailColors.onTime

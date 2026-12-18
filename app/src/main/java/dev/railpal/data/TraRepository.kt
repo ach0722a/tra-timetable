@@ -87,8 +87,7 @@ class TraRepository(context: Context) {
 
     /** App 內設定頁輸入的金鑰優先；沒有的話用建置時從 local.properties 注入的金鑰。 */
     suspend fun effectiveCredentials(): TdxCredentials? =
-        credentials.load()?.takeIf { it.isComplete }
-            ?: TdxCredentials(BuildConfig.TDX_CLIENT_ID, BuildConfig.TDX_CLIENT_SECRET).takeIf { it.isComplete }
+        chooseCredentials(credentials.load(), TdxCredentials(BuildConfig.TDX_CLIENT_ID, BuildConfig.TDX_CLIENT_SECRET))
 
     val hasBuiltInKey: Boolean get() = BuildConfig.TDX_CLIENT_ID.isNotBlank() && BuildConfig.TDX_CLIENT_SECRET.isNotBlank()
 
@@ -328,3 +327,7 @@ class TraRepository(context: Context) {
         }.take(count)
     }
 }
+
+/** 金鑰優先順序：設定頁手動輸入（完整時）＞ 建置時內建；兩者都不完整則 null（改用示範資料）。 */
+fun chooseCredentials(manual: TdxCredentials?, builtIn: TdxCredentials?): TdxCredentials? =
+    manual?.takeIf { it.isComplete } ?: builtIn?.takeIf { it.isComplete }

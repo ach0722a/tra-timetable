@@ -11,9 +11,11 @@ import dev.railpal.domain.TrainStationStatus
 import dev.railpal.domain.Trip
 import dev.railpal.ui.TypeFilter
 import dev.railpal.ui.UiState
+import dev.railpal.ui.RailColors
 import dev.railpal.ui.rowStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -79,6 +81,43 @@ class FilterAndFareTest {
         assertEquals("準點", rowStatus(o, live("B", TrainStationStatus.AT_STATION, 0), true, 0).text)
         assertTrue(rowStatus(o, null, true, 700).gone)
         assertFalse(rowStatus(o, null, false, 700).gone)
-        assertEquals("", rowStatus(o, null, true, 600).text)
+        assertEquals("準點", rowStatus(o, null, true, 600).text)
+    }
+
+    @Test fun onTimeRowsShowOnTimeAndOnlyDelaysAreRed() {
+        val o = JourneyOption(Journey(listOf(Leg(trip("2203", "區間"), 1, 2))), 225) // 從 B 上車
+        fun live(st: String, s: TrainStationStatus, d: Int) = TrainLive("2203", d, st, st, s, null)
+
+        // 有即時資料、未誤點：準點（綠字，不灰）
+        val onTime = rowStatus(o, live("A", TrainStationStatus.DEPARTED, 0), true, 0)
+        assertEquals("準點", onTime.text)
+        assertEquals(RailColors.onTime, onTime.color)
+        assertFalse(onTime.gone)
+
+        // 今天、還沒發車、沒有即時資料：也顯示準點（不再是空白）
+        val noLive = rowStatus(o, null, true, 0)
+        assertEquals("準點", noLive.text)
+        assertEquals(RailColors.onTime, noLive.color)
+        assertFalse(noLive.gone)
+
+        // 晚 N 分：唯一的紅字
+        val late = rowStatus(o, live("A", TrainStationStatus.DEPARTED, 4), true, 0)
+        assertEquals("晚4分", late.text)
+        assertEquals(RailColors.late, late.color)
+
+        // 已過站：灰色列（color 為 null 由 gone 決定灰色），不是紅字
+        val passed = rowStatus(o, live("C", TrainStationStatus.DEPARTED, 4), true, 0)
+        assertEquals("已過站", passed.text)
+        assertTrue(passed.gone)
+        assertNull(passed.color)
+
+        // 已開出（無即時資料）與已過站同樣灰色
+        val gone = rowStatus(o, null, true, 24 * 60 - 1)
+        assertEquals("已開出", gone.text)
+        assertTrue(gone.gone)
+        assertNull(gone.color)
+
+        // 非今天的班次沒有即時狀態
+        assertEquals("", rowStatus(o, null, false, 0).text)
     }
 }

@@ -1,4 +1,4 @@
-# 鐵道隨行（台鐵時刻查詢，自用、無廣告）
+# 火車_台鐵時刻表（台鐵時刻查詢，自用、無廣告）
 
 本機 repo，未經主人同意不推遠端。
 
@@ -7,7 +7,7 @@ Android（Kotlin + Jetpack Compose + Material 3 + Glance）。無廣告、無付
 ## 功能
 - 首頁：出發／抵達大按鈕＋對調、日期時間＋「現在」、三個切換（出發／抵達時間、車種：全部／對號／區間、直達／含轉乘）、查詢鈕；
   下方「查詢車次」「查詢車站」（到離站看板）「即時地圖」；常用路線（預設釘選 新竹 → 花壇）顯示下一班與誤點；搜尋歷史（保留 100 筆，可單筆刪除或全部清除）
-- 結果頁：標題「起站 → 迄站」，右上即時地圖／加入常用路線／篩選；每列車種＋車次、出發 → 抵達、行駛時間、即時狀態（已過站、晚 N 分（紅字）、準點）、票價；
+- 結果頁：標題「起站 → 迄站」，右上即時地圖／加入常用路線／篩選；每列車種＋車次、出發 → 抵達、行駛時間、即時狀態（準點（綠字）、晚 N 分（紅字）、已過站／已開出（整列灰色））、票價；
   自動捲到最接近現在的班次、已開出的灰掉；右下分享鈕分享班次文字
 - 轉乘：沒有直達或直達明顯較慢時給一次／兩次轉乘（RAPTOR 演算法，含轉乘站與等待時間；最短轉乘 5 分，大站 6–7 分，可調）
 - 班次詳情：停靠站、表定與推估時刻、列車目前位置；誤點可能趕不上轉乘時提醒
@@ -25,6 +25,6 @@ Android（Kotlin + Jetpack Compose + Material 3 + Glance）。無廣告、無付
 ```
 powershell -ExecutionPolicy Bypass -File scripts\tdx-local-properties.ps1   # 從認證管理員 tdx/api 寫入 local.properties
 ./gradlew test                                  # 單元測試
-./gradlew assembleDebug                         # 含金鑰（只裝自己的裝置）
-./gradlew assembleDebug -Ptdx.embed=false       # 不含金鑰（要上傳／分享時）
+./gradlew assembleDebug -Ptdx.embed=true        # 內建金鑰（預設即為 true；APK 只放私人雲端資料夾，不上 GitHub 或任何公開處）
+./gradlew assembleDebug -Ptdx.embed=false       # 不含金鑰
 ```

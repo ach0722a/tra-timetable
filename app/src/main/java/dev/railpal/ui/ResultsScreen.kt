@@ -54,7 +54,9 @@ import dev.railpal.domain.TimeParser
 import dev.railpal.domain.TrainLive
 import dev.railpal.domain.TrainStationStatus
 
-/** 結果列的即時狀態。 */
+/**
+ * 結果列的即時狀態。color 為 null 時用一般文字色（gone 時整列灰色）；只有「晚 N 分」用紅字。
+ */
 data class RowStatus(val text: String, val color: Color?, val gone: Boolean)
 
 fun rowStatus(o: JourneyOption, live: TrainLive?, isToday: Boolean, nowMin: Int): RowStatus {
@@ -63,12 +65,17 @@ fun rowStatus(o: JourneyOption, live: TrainLive?, isToday: Boolean, nowMin: Int)
         val pos = leg.trip.indexOf(live.stationId)
         val passed = pos > leg.fromIndex || (pos == leg.fromIndex && live.status == TrainStationStatus.DEPARTED)
         return when {
-            passed -> RowStatus("已過站", RailColors.late, true)
+            passed -> RowStatus("已過站", null, true) // 灰色，與已開走的列一致
             live.delayMinutes > 0 -> RowStatus("晚${live.delayMinutes}分", RailColors.late, false)
-            else -> RowStatus("準點", null, false)
+            else -> RowStatus("準點", RailColors.onTime, false)
         }
     }
-    return if (isToday && leg.departure < nowMin) RowStatus("已開出", null, true) else RowStatus("", null, false)
+    // 沒有即時資料：今天已過發車時間 → 已開出（灰）；今天尚未發車 → 沒有誤點通報，顯示準點；其他日期不顯示。
+    return when {
+        !isToday -> RowStatus("", null, false)
+        leg.departure < nowMin -> RowStatus("已開出", null, true)
+        else -> RowStatus("準點", RailColors.onTime, false)
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

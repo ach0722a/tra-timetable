@@ -56,12 +56,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.railpal.R
 import dev.railpal.data.TraRepository
 import dev.railpal.data.db.HistoryEntity
 import dev.railpal.domain.TimeParser
@@ -88,7 +90,7 @@ fun HomeScreen(
         TopAppBar(
             title = {
                 Column {
-                    Text("鐵道隨行", fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.app_name), fontWeight = FontWeight.Bold)
                     Text(state.keySource, style = MaterialTheme.typography.labelSmall)
                 }
             },

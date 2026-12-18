@@ -3,6 +3,7 @@ package dev.railpal.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import dev.railpal.R
 import dev.railpal.RailPalApp
 import dev.railpal.data.AppSettings
 import dev.railpal.data.BoardEntry
@@ -317,6 +318,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 o.fare?.let { append("　$${it}${if (o.fareApprox) " 約" else ""}") }
                 append('\n')
             }
+            append("— ").append(getApplication<Application>().getString(R.string.app_name))
         }.trimEnd()
     }
 

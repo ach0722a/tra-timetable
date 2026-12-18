@@ -33,13 +33,14 @@ App 的正式時刻、票價、即時誤點都來自交通部「TDX 運輸資料
    powershell -ExecutionPolicy Bypass -File scripts\tdx-local-properties.ps1
    ```
    會在 `local.properties` 寫入 `TDX_CLIENT_ID`、`TDX_CLIENT_SECRET`（此檔在 `.gitignore`，不會進 git）。
-3. `./gradlew assembleDebug` 時由 Gradle 讀 `local.properties`，以 `BuildConfig` 注入 App。
-4. **要上傳／分享的 APK 請用 `./gradlew assembleDebug -Ptdx.embed=false` 建置**，產出的 APK 不含任何金鑰。
-   （APK 解開就看得到 BuildConfig 內容，所以含金鑰的 APK 只裝在自己的手機或模擬器，不要上傳。）
+3. `./gradlew assembleDebug -Ptdx.embed=true`（預設即為 true）時由 Gradle 讀 `local.properties`，以 `BuildConfig` 注入 App（內建金鑰）。
+4. 主人已決定交付的 APK 內建金鑰，檔名標示 `keyed`（例如 `火車_台鐵時刻表-keyed-2026-12-18.apk`），
+   **只能放在主人的私人雲端資料夾**，不能放 GitHub 或任何公開地方（APK 解開就看得到 BuildConfig 內容）。
+   需要不含金鑰的 APK 時用 `./gradlew assembleDebug -Ptdx.embed=false`。
 
 ### B. 在手機 App 內輸入
 
-1. 開「鐵道隨行」→ 首頁右上角 ⚙「設定」。
+1. 開「火車_台鐵時刻表」→ 首頁右上角 ⚙「設定」。
 2. 在「TDX API 金鑰」貼上 Client ID 與 Client Secret → 按「儲存」。
 3. App 用 Android Keystore 的 AES-256-GCM 金鑰加密後存在本機（DataStore），不寫 log、不進雲端備份；
    之後立刻下載車站與今天／明天的時刻表，並每天背景自動更新一次（離線也能查）。
