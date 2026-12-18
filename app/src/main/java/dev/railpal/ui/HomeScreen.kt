@@ -406,14 +406,15 @@ private fun FavoriteCard(p: PinnedSummary, state: UiState, onClick: () -> Unit) 
                 val first = o.journey.legs.first()
                 val isFavTrain = o.journey.isDirect && first.trip.trainNo in favNos
                 Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (isFavTrain) {
+                        Text(
+                            "★ ",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.secondary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                     TrainBadge(first.trip)
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        (if (isFavTrain) "★ " else "") + first.trip.trainNo,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (isFavTrain) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = if (isFavTrain) FontWeight.Bold else FontWeight.Normal,
-                    )
                     Spacer(Modifier.width(10.dp))
                     Text(
                         "${TimeParser.format(o.journey.departure)} → ${TimeParser.format(o.journey.arrival)}",
