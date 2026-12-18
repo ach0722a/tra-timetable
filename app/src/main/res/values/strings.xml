@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">鐵道隨行</string>
+    <string name="widget_name">鐵道隨行・下一班</string>
+    <string name="widget_desc">釘選路線的接下來班次與誤點</string>
+</resources>

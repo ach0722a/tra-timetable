@@ -4,3 +4,6 @@ local.properties
 build/
 .idea/
 *.iml
+app/schemas/
+*.apk
+captures/
