@@ -63,6 +63,7 @@ class RidingForegroundService : Service() {
                     val updated = RidingTracker.changeAlightingStation(cur, newStationId)
                     store.setSession(updated)
                     ensureForegroundStarted("${updated.displayTypeName} ${updated.trainNo} 次")
+                    serviceScope.launch { runCatching { RouteWidget.updateAllLocalOnly(applicationContext) } }
                     startPollingLoop(immediate = true)
                     return START_STICKY
                 }
@@ -91,6 +92,7 @@ class RidingForegroundService : Service() {
                     store.setSession(session)
                     RidingNotifications.cancelConfirmation(applicationContext)
                     ensureForegroundStarted("${session.displayTypeName} ${session.trainNo} 次")
+                    serviceScope.launch { runCatching { RouteWidget.updateAllLocalOnly(applicationContext) } }
                     startPollingLoop(immediate = true)
                     return START_STICKY
                 }
@@ -178,9 +180,6 @@ class RidingForegroundService : Service() {
         val stationsById = runCatching { repo.stations().associateBy { it.id } }.getOrDefault(emptyMap())
         val liveSnap = runCatching { repo.live() }.getOrNull()
 
-        // 順帶以本機最新快取同步刷新桌面 Widget（0 額外 TDX API 呼叫！）
-        runCatching { RouteWidget.updateAllLocalOnly(applicationContext) }
-
         // 僅在「已開自動偵測且有大約位置權限」時偶爾取一次粗略位置，只留記憶體判斷是否離線
         val allowCoarse = runCatching { repo.settings.current().autoDetectRiding }.getOrDefault(false) &&
             ContextCompat.checkSelfPermission(applicationContext, Manifest.permission.ACCESS_COARSE_LOCATION) ==
@@ -220,6 +219,11 @@ class RidingForegroundService : Service() {
             }
         }
 
+        // 與搭乘中通知共用同一次 TrainLiveBoard，以本機快取同步更新桌面 Widget（0 額外 TDX API 呼叫！）
+        if (!progress.shouldAutoEnd) {
+            runCatching { RouteWidget.updateAllLocalOnly(applicationContext) }
+        }
+
         return !progress.shouldAutoEnd
     }
 
@@ -227,13 +231,15 @@ class RidingForegroundService : Service() {
         pollJob?.cancel()
         pollJob = null
         inMemorySamples.clear()
-        val store = RailPalApp.repo(applicationContext).ridingStore
+        val appCtx = applicationContext
+        val store = RailPalApp.repo(appCtx).ridingStore
         store.setSession(null)
-        RidingNotifications.cancelAllRidingNotifications(applicationContext)
+        RidingNotifications.cancelAllRidingNotifications(appCtx)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        // 搭乘結束後恢復 Widget 一般動態排程
-        serviceScope.launch {
-            runCatching { WidgetRefreshScheduler.scheduleNext(applicationContext) }
+        // 使用獨立 IO Scope，避免 stopSelf() 取消 serviceScope 導致 Widget 無法立即恢復最愛路線
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching { RouteWidget.updateAllLocalOnly(appCtx) }
+            runCatching { WidgetRefreshScheduler.scheduleNext(appCtx) }
         }
         stopSelf()
     }
@@ -294,10 +300,15 @@ class RidingForegroundService : Service() {
         }
 
         fun stopRiding(context: Context) {
-            val store = RailPalApp.repo(context).ridingStore
+            val appCtx = context.applicationContext
+            val store = RailPalApp.repo(appCtx).ridingStore
             store.setSession(null)
-            RidingNotifications.cancelAllRidingNotifications(context)
-            runCatching { context.stopService(Intent(context, RidingForegroundService::class.java)) }
+            RidingNotifications.cancelAllRidingNotifications(appCtx)
+            runCatching { appCtx.stopService(Intent(appCtx, RidingForegroundService::class.java)) }
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                runCatching { RouteWidget.updateAllLocalOnly(appCtx) }
+                runCatching { WidgetRefreshScheduler.scheduleNext(appCtx) }
+            }
         }
     }
 }

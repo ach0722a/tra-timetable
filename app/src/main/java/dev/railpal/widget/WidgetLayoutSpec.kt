@@ -229,6 +229,10 @@ object WidgetThemeColors {
     val tagBgDay = Color(0xFFDDF1F4)
     val tagBgNight = Color(0xFF183840)
 
+    // 搭乘中醒目青綠膠囊（搭配純白粗體字，對比度 ≥ 4.5:1）
+    val ridingBadgeBgDay = Color(0xFF0B7D8F)
+    val ridingBadgeBgNight = Color(0xFF1294A8)
+
     // 右上角圓形重整鈕底色
     val refreshBgDay = Color(0xFFE2EEF0)
     val refreshBgNight = Color(0xFF22313A)

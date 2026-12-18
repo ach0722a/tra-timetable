@@ -66,6 +66,7 @@ fun TrainBadge(typeName: String, trainNo: String, modifier: Modifier = Modifier)
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
+            softWrap = false,
         )
     }
 }
@@ -80,6 +81,8 @@ fun DelayChip(live: TrainLive?, modifier: Modifier = Modifier) {
         color = c,
         fontSize = 12.sp,
         fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        softWrap = false,
         modifier = modifier
             .background(c.copy(alpha = 0.12f), RoundedCornerShape(50))
             .padding(horizontal = 8.dp, vertical = 2.dp),

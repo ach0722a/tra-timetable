@@ -623,7 +623,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 設定頁即時預覽不同日期類型的 Widget 顯示狀態（0 次 TDX API 呼叫）。 */
     suspend fun loadWidgetPreview(dayType: DayType): WidgetState =
-        RouteWidget.buildState(repo, dayType, _state.value.live ?: repo.cachedLive())
+        RouteWidget.buildState(repo, dayType, _state.value.live ?: repo.cachedLive(), includeRiding = false)
 
     /** 刪除單筆搜尋歷史（垃圾桶）。 */
     fun deleteHistory(h: HistoryEntity) = viewModelScope.launch { repo.deleteHistory(h.id) }
@@ -736,7 +736,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun stopRiding() {
         _showChangeAlighting.value = false
         RidingForegroundService.stopRiding(getApplication())
-        viewModelScope.launch { WidgetRefreshScheduler.scheduleNext(getApplication()) }
         _state.update { it.copy(message = "已結束搭乘追蹤") }
     }
 

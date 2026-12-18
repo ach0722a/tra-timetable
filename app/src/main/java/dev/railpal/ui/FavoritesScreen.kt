@@ -1,5 +1,7 @@
 package dev.railpal.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -23,18 +25,12 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Route
 import androidx.compose.material.icons.outlined.Train
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.sp
-import dev.railpal.data.BookingInfo
-import dev.railpal.data.BookingLauncher
-import dev.railpal.data.TraRepository
-import dev.railpal.domain.Leg
-import dev.railpal.domain.TrainEta
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -52,13 +48,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import dev.railpal.data.BookingInfo
+import dev.railpal.data.BookingLauncher
 import dev.railpal.data.FavoriteTrainStatus
+import dev.railpal.data.TraRepository
 import dev.railpal.data.db.FavoriteEntity
+import dev.railpal.domain.Leg
 import dev.railpal.domain.TimeParser
+import dev.railpal.domain.TrainEta
 import dev.railpal.domain.WidgetRule
 
 /** 拖曳時把第 [from] 個移到 [to]（純函式，畫面與測試共用）。 */
@@ -79,10 +82,12 @@ fun FavoritesScreen(vm: MainViewModel, twoPane: Boolean = false, modifier: Modif
     val favorites by vm.favorites.collectAsState()
     val ridingSession by vm.ridingSession.collectAsState()
     var pendingBoardLeg by remember { mutableStateOf<Leg?>(null) }
+    var actionFavoriteTrain by remember { mutableStateOf<FavoriteTrainStatus?>(null) }
     val requestBoardPermission = rememberStartRidingLauncher {
         pendingBoardLeg?.let { vm.startRiding(it, manual = true) }
         pendingBoardLeg = null
     }
+    val ctx = LocalContext.current
     val items = remember { mutableStateListOf<FavoriteEntity>() }
     var dragging by remember { mutableStateOf<Long?>(null) }
     var offset by remember { mutableFloatStateOf(0f) }
@@ -231,61 +236,152 @@ fun FavoritesScreen(vm: MainViewModel, twoPane: Boolean = false, modifier: Modif
                 )
             }
             state.favoriteTrainStatuses.forEach { st ->
-                val isRiding = ridingSession?.trainNo == st.favorite.trainNo
-                val leg = st.option?.journey?.legs?.firstOrNull()
                 FavoriteTrainCard(
                     status = st,
                     state = state,
                     onClick = { vm.openFavoriteTrain(st, twoPane) },
+                    onLongClick = { actionFavoriteTrain = st },
                     onDelete = { vm.removeFavoriteTrain(st.favorite.id) },
-                    isRiding = isRiding,
-                    onToggleRiding = if (leg != null) {
-                        {
-                            if (isRiding) {
-                                vm.stopRiding()
-                            } else {
-                                pendingBoardLeg = leg
-                                requestBoardPermission()
-                            }
-                        }
-                    } else null,
                 )
+            }
+        }
+    }
+
+    actionFavoriteTrain?.let { st ->
+        val fav = st.favorite
+        val leg = st.option?.journey?.legs?.firstOrNull()
+        val isRiding = ridingSession?.trainNo == fav.trainNo
+        FavoriteTrainActionSheet(
+            status = st,
+            isRiding = isRiding,
+            onDismiss = { actionFavoriteTrain = null },
+            onBook = {
+                actionFavoriteTrain = null
+                BookingLauncher.open(
+                    ctx,
+                    BookingInfo(
+                        trainNo = fav.trainNo,
+                        date = TraRepository.now().toLocalDate(),
+                        originName = fav.originName,
+                        destName = fav.destName,
+                    ),
+                )
+            },
+            onToggleRiding = if (leg != null) {
+                {
+                    actionFavoriteTrain = null
+                    if (isRiding) {
+                        vm.stopRiding()
+                    } else {
+                        pendingBoardLeg = leg
+                        requestBoardPermission()
+                    }
+                }
+            } else null,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FavoriteTrainActionSheet(
+    status: FavoriteTrainStatus,
+    isRiding: Boolean,
+    onDismiss: () -> Unit,
+    onBook: () -> Unit,
+    onToggleRiding: (() -> Unit)?,
+) {
+    val fav = status.favorite
+    val ctx = LocalContext.current
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                "${status.displayTypeName} ${fav.trainNo} 次 · ${fav.originName} → ${fav.destName}",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+            Surface(
+                onClick = onBook,
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.AutoMirrored.Filled.OpenInNew, null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        if (BookingLauncher.isOfficialAppInstalled(ctx)) "開啟台鐵e訂通訂票（並複製車次）" else "開啟臺鐵官網訂票（並複製車次）",
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            if (onToggleRiding != null) {
+                Surface(
+                    onClick = onToggleRiding,
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isRiding) RailColors.late.copy(alpha = 0.12f) else MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Filled.DirectionsTransit,
+                            null,
+                            tint = if (isRiding) RailColors.late else MaterialTheme.colorScheme.secondary,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            if (isRiding) "搭乘中・結束追蹤" else "我在這班車上（常駐進度與下車提醒）",
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isRiding) RailColors.late else MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+                }
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FavoriteTrainCard(
     status: FavoriteTrainStatus,
     state: UiState,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
-    isRiding: Boolean = false,
-    onToggleRiding: (() -> Unit)? = null,
 ) {
     val fav = status.favorite
     val opt = status.option
     val live = state.live?.trains?.get(fav.trainNo)
     val delay = live?.delayMinutes
     val delayed = TrainEta.isDelayed(delay)
-    val ctx = LocalContext.current
     Surface(
-        onClick = onClick,
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shadowElevation = 2.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            Modifier.padding(start = 14.dp, end = if (onDelete != null) 4.dp else 14.dp, top = 10.dp, bottom = 10.dp),
+            Modifier
+                .fillMaxWidth()
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                .padding(start = 14.dp, end = if (onDelete != null) 4.dp else 14.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TrainBadge(typeName = status.displayTypeName, trainNo = fav.trainNo)
                     Spacer(Modifier.width(8.dp))
-                    Text("${fav.originName} → ${fav.destName}", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "${fav.originName} → ${fav.destName}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 if (opt == null) {
                     Text(
@@ -300,81 +396,19 @@ fun FavoriteTrainCard(
                             "${TimeParser.format(opt.journey.departure)} → ",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                         Text(
                             if (delayed) TrainEta.formatEstimatedTime(opt.journey.arrival, delay) else TimeParser.format(opt.journey.arrival),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             color = if (delayed) RailColors.late else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                         Spacer(Modifier.width(10.dp))
                         DelayChip(live)
-                    }
-                    Row(
-                        Modifier.padding(top = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (onToggleRiding != null) {
-                            Surface(
-                                onClick = onToggleRiding,
-                                shape = RoundedCornerShape(999.dp),
-                                color = if (isRiding) RailColors.late.copy(alpha = 0.14f) else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                            ) {
-                                Row(
-                                    Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Icon(
-                                        Icons.Filled.DirectionsTransit,
-                                        null,
-                                        modifier = Modifier.size(14.dp),
-                                        tint = if (isRiding) RailColors.late else MaterialTheme.colorScheme.secondary,
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        if (isRiding) "搭乘中・結束追蹤" else "我在這班車上",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isRiding) RailColors.late else MaterialTheme.colorScheme.secondary,
-                                    )
-                                }
-                            }
-                        }
-                        Surface(
-                            onClick = {
-                                BookingLauncher.open(
-                                    ctx,
-                                    BookingInfo(
-                                        trainNo = fav.trainNo,
-                                        date = TraRepository.now().toLocalDate(),
-                                        originName = fav.originName,
-                                        destName = fav.destName,
-                                    ),
-                                )
-                            },
-                            shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
-                        ) {
-                            Row(
-                                Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    Icons.AutoMirrored.Filled.OpenInNew,
-                                    null,
-                                    modifier = Modifier.size(14.dp),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    "訂票",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        }
                     }
                 }
             }

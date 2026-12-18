@@ -192,7 +192,7 @@ fun App(vm: MainViewModel, twoPane: Boolean) {
                 state.screen == Screen.FAVORITES -> FavoritesScreen(vm, twoPane, Modifier.fillMaxSize())
                 state.screen == Screen.MAP -> MapScreen(state, vm, Modifier.fillMaxSize())
                 twoPane -> Row(Modifier.fillMaxSize()) {
-                    Box(Modifier.weight(0.5f).fillMaxHeight()) {
+                    Box(Modifier.weight(0.52f).fillMaxHeight()) {
                         when (state.screen) {
                             Screen.BOARD -> BoardScreen(state, vm, twoPane = true, modifier = Modifier.fillMaxSize())
                             Screen.RESULTS, Screen.DETAIL ->
@@ -202,7 +202,7 @@ fun App(vm: MainViewModel, twoPane: Boolean) {
                         }
                     }
                     VerticalDivider(Modifier.width(1.dp))
-                    Box(Modifier.weight(0.5f).fillMaxHeight()) {
+                    Box(Modifier.weight(0.48f).fillMaxHeight()) {
                         DetailScreen(state.selected, state, vm, showBack = false, modifier = Modifier.fillMaxSize())
                     }
                 }

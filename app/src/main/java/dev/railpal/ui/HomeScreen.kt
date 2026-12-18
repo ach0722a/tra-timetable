@@ -67,6 +67,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -75,6 +76,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.railpal.R
+import dev.railpal.data.BookingInfo
+import dev.railpal.data.BookingLauncher
+import dev.railpal.data.FavoriteTrainStatus
 import dev.railpal.data.TraRepository
 import dev.railpal.data.db.HistoryEntity
 import dev.railpal.domain.TimeParser
@@ -100,10 +104,12 @@ fun HomeScreen(
     val ridingSession by vm.ridingSession.collectAsState()
     val ridingProgress by vm.ridingProgress.collectAsState()
     var pendingBoardLeg by remember { mutableStateOf<Leg?>(null) }
+    var actionFavoriteTrain by remember { mutableStateOf<FavoriteTrainStatus?>(null) }
     val requestBoardPermission = rememberStartRidingLauncher {
         pendingBoardLeg?.let { vm.startRiding(it, manual = true) }
         pendingBoardLeg = null
     }
+    val ctx = LocalContext.current
 
     Column(modifier) {
         TopAppBar(
@@ -219,23 +225,11 @@ fun HomeScreen(
                     FavoriteCard(p, state, onClick = { vm.searchRoute(p.route.originId, p.route.destId) })
                 }
                 items(state.favoriteTrainStatuses, key = { "ft" + it.favorite.id }) { st ->
-                    val isRiding = ridingSession?.trainNo == st.favorite.trainNo
-                    val leg = st.option?.journey?.legs?.firstOrNull()
                     FavoriteTrainCard(
                         status = st,
                         state = state,
                         onClick = { vm.openFavoriteTrain(st, twoPane) },
-                        isRiding = isRiding,
-                        onToggleRiding = if (leg != null) {
-                            {
-                                if (isRiding) {
-                                    vm.stopRiding()
-                                } else {
-                                    pendingBoardLeg = leg
-                                    requestBoardPermission()
-                                }
-                            }
-                        } else null,
+                        onLongClick = { actionFavoriteTrain = st },
                     )
                 }
             }
@@ -324,6 +318,39 @@ fun HomeScreen(
             },
             confirmButton = { TextButton(onClick = { vm.lookupTrain(no, twoPane); showTrainLookup = false }) { Text("查詢") } },
             dismissButton = { TextButton(onClick = { showTrainLookup = false }) { Text("取消") } },
+        )
+    }
+    actionFavoriteTrain?.let { st ->
+        val fav = st.favorite
+        val leg = st.option?.journey?.legs?.firstOrNull()
+        val isRiding = ridingSession?.trainNo == fav.trainNo
+        FavoriteTrainActionSheet(
+            status = st,
+            isRiding = isRiding,
+            onDismiss = { actionFavoriteTrain = null },
+            onBook = {
+                actionFavoriteTrain = null
+                BookingLauncher.open(
+                    ctx,
+                    BookingInfo(
+                        trainNo = fav.trainNo,
+                        date = TraRepository.now().toLocalDate(),
+                        originName = fav.originName,
+                        destName = fav.destName,
+                    ),
+                )
+            },
+            onToggleRiding = if (leg != null) {
+                {
+                    actionFavoriteTrain = null
+                    if (isRiding) {
+                        vm.stopRiding()
+                    } else {
+                        pendingBoardLeg = leg
+                        requestBoardPermission()
+                    }
+                }
+            } else null,
         )
     }
 }

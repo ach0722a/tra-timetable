@@ -49,8 +49,14 @@ import dev.railpal.data.DataSourceException
 import dev.railpal.data.LiveSnapshot
 import dev.railpal.data.TraRepository
 import dev.railpal.domain.DayType
+import dev.railpal.domain.RidingProgress
+import dev.railpal.domain.RidingSession
+import dev.railpal.domain.RidingTracker
+import dev.railpal.domain.Station
 import dev.railpal.domain.TimeParser
 import dev.railpal.domain.TrainEta
+import dev.railpal.domain.TrainLive
+import dev.railpal.domain.Trip
 import dev.railpal.ui.MainActivity
 import dev.railpal.ui.PinnedSummary
 import dev.railpal.work.WidgetMidnightWorker
@@ -58,6 +64,7 @@ import dev.railpal.work.WidgetRefreshScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicInteger
 
 data class WidgetRow(
     val dep: String,
@@ -86,13 +93,62 @@ data class WidgetRoute(
     val emptyText: String = "載入中…",
 )
 
+/** 搭乘中模式的桌面 Widget 卡片資料（與 RidingStore / 快取 TrainLiveBoard 共用，0 額外 API 呼叫）。 */
+data class WidgetRidingCard(
+    val trainNo: String,
+    val trainType: String,
+    val alightingStationId: String,
+    val alightingStationName: String,
+    val scheduledArrival: String,
+    val estimatedArrival: String,
+    val delayMinutes: Int,
+    val remainingStops: Int,
+    val nextStopName: String?,
+    val currentPositionText: String?,
+) {
+    val isDelayed: Boolean get() = TrainEta.isDelayed(delayMinutes)
+    /** 單行預計抵達標題（例：「預計 00:09 抵 花壇」）。 */
+    val etaHeadline: String get() = "預計 $estimatedArrival 抵 $alightingStationName"
+    /** 窄版 2×3 第一行大字預計時間（例：「預計 00:09」）。 */
+    val etaTimeLabel: String get() = "預計 $estimatedArrival"
+    /** 窄版 2×3 第二行下車站（例：「抵 花壇」）。 */
+    val destLabel: String get() = "抵 $alightingStationName"
+    /** 剩餘站數與下一站摘要（例：「剩 4 站 · 下一站：苗栗」）。 */
+    val stopsSummary: String
+        get() = when {
+            remainingStops > 0 && !nextStopName.isNullOrBlank() -> "剩 $remainingStops 站 · 下一站：$nextStopName"
+            remainingStops > 0 -> "剩 $remainingStops 站"
+            else -> "即將抵達 $alightingStationName"
+        }
+    val remainingStopsLabel: String
+        get() = if (remainingStops > 0) "剩 $remainingStops 站" else "即將到站"
+    val nextStopLabel: String?
+        get() = nextStopName?.takeIf { it.isNotBlank() }?.let { "下一站：$it" }
+    /** 寬版附註：目前位置與原表定時間。 */
+    val wideDetailText: String?
+        get() = buildList {
+            currentPositionText?.takeIf { it.isNotBlank() }?.let { add("目前：$it") }
+            if (isDelayed && scheduledArrival != estimatedArrival) add("原表定 $scheduledArrival")
+        }.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+}
+
+/** 點擊搭乘中 Widget 開啟班次詳情頁的 Intent 參數規格（純 Kotlin，便於單元測試驗證）。 */
+data class WidgetRidingDetailTarget(
+    val packageName: String,
+    val className: String,
+    val extras: Map<String, String>,
+)
+
 data class WidgetState(
     val dayTypeLabel: String,
     val routes: List<WidgetRoute>,
     val updated: String,
     val mock: Boolean,
     val error: String?,
-)
+    val riding: WidgetRidingCard? = null,
+) {
+    val isRiding: Boolean get() = riding != null
+}
 
 private object GlancePalette {
     val container = ColorProvider(day = WidgetThemeColors.containerDay, night = WidgetThemeColors.containerNight)
@@ -102,6 +158,7 @@ private object GlancePalette {
     val textPrimary = ColorProvider(day = WidgetThemeColors.textPrimaryDay, night = WidgetThemeColors.textPrimaryNight)
     val textSecondary = ColorProvider(day = WidgetThemeColors.textSecondaryDay, night = WidgetThemeColors.textSecondaryNight)
     val tagBg = ColorProvider(day = WidgetThemeColors.tagBgDay, night = WidgetThemeColors.tagBgNight)
+    val ridingBadgeBg = ColorProvider(day = WidgetThemeColors.ridingBadgeBgDay, night = WidgetThemeColors.ridingBadgeBgNight)
     val refreshBg = ColorProvider(day = WidgetThemeColors.refreshBgDay, night = WidgetThemeColors.refreshBgNight)
     val transferBg = ColorProvider(day = WidgetThemeColors.transferBgDay, night = WidgetThemeColors.transferBgNight)
     val transferText = ColorProvider(day = WidgetThemeColors.transferTextDay, night = WidgetThemeColors.transferTextNight)
@@ -118,8 +175,7 @@ class RouteWidget : GlanceAppWidget() {
     override val sizeMode: SizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val localOnly = localOnlyRefresh
-        localOnlyRefresh = false
+        val localOnly = localOnlyDepth.get() > 0
         val state = load(context, allowLiveFetch = !localOnly)
         provideContent { Content(state) }
     }
@@ -134,11 +190,113 @@ class RouteWidget : GlanceAppWidget() {
     }
 
     companion object {
-        /** 為 true 時，下一次 provideGlance 只用本機時刻表與快取即時資料（0 TDX API 呼叫）。 */
-        @Volatile
-        private var localOnlyRefresh: Boolean = false
+        /** > 0 時，provideGlance 只用本機時刻表與快取即時資料（0 TDX API 呼叫；支援多張 Widget 同時刷新）。 */
+        private val localOnlyDepth = AtomicInteger(0)
 
         fun shortType(t: String) = WidgetThemeColors.trainTypeLabel(t)
+
+        /** 點擊搭乘中 Widget 開啟 MainActivity 班次詳情頁的 Intent 規格。 */
+        fun ridingDetailTarget(trainNo: String): WidgetRidingDetailTarget =
+            WidgetRidingDetailTarget(
+                packageName = "dev.railpal",
+                className = MainActivity::class.java.name,
+                extras = mapOf(MainActivity.EXTRA_OPEN_RIDING_TRAIN to trainNo),
+            )
+
+        /** 建立點擊搭乘中 Widget 開啟該班次詳情頁的 Intent。 */
+        fun ridingDetailIntent(trainNo: String): Intent {
+            val target = ridingDetailTarget(trainNo)
+            return Intent().setClassName(target.packageName, target.className).apply {
+                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                target.extras.forEach { (k, v) -> putExtra(k, v) }
+            }
+        }
+
+        /** 由已計算好的 [RidingProgress] 轉為桌面 Widget 搭乘中卡片資料。 */
+        fun buildRidingCard(progress: RidingProgress): WidgetRidingCard = WidgetRidingCard(
+            trainNo = progress.session.trainNo,
+            trainType = WidgetThemeColors.trainTypeLabel(progress.displayTypeName),
+            alightingStationId = progress.session.alightingStationId,
+            alightingStationName = progress.alightingStationName,
+            scheduledArrival = progress.scheduledArrivalText,
+            estimatedArrival = progress.estimatedArrivalText,
+            delayMinutes = progress.delayMinutes,
+            remainingStops = progress.remainingStops,
+            nextStopName = progress.nextStopName,
+            currentPositionText = progress.currentPositionText,
+        )
+
+        /**
+         * 依 [RidingSession]、本機班次時刻與快取即時動態建構搭乘中 Widget 卡片（純 Kotlin、0 API 呼叫）。
+         * 自動加上誤點並正確處理跨午夜（例如 23:49 + 20 分 = 00:09）。
+         */
+        fun buildRidingCard(
+            session: RidingSession,
+            trip: Trip?,
+            stationsById: Map<String, Station>,
+            live: TrainLive?,
+            nowMin: Int,
+            fallbackProgress: RidingProgress? = null,
+        ): WidgetRidingCard {
+            if (trip != null) {
+                val progress = RidingTracker.evaluate(
+                    session = session,
+                    trip = trip,
+                    stationsById = stationsById,
+                    live = live,
+                    nowMin = nowMin,
+                )
+                return buildRidingCard(progress)
+            }
+            if (fallbackProgress != null &&
+                fallbackProgress.session.trainNo == session.trainNo &&
+                fallbackProgress.session.alightingStationId == session.alightingStationId
+            ) {
+                return buildRidingCard(fallbackProgress)
+            }
+            val delay = (live?.delayMinutes ?: 0).coerceAtLeast(0)
+            val alightingName = stationsById[session.alightingStationId]?.name ?: session.alightingStationId
+            return WidgetRidingCard(
+                trainNo = session.trainNo,
+                trainType = WidgetThemeColors.trainTypeLabel(session.displayTypeName),
+                alightingStationId = session.alightingStationId,
+                alightingStationName = alightingName,
+                scheduledArrival = "--:--",
+                estimatedArrival = "--:--",
+                delayMinutes = delay,
+                remainingStops = 0,
+                nextStopName = null,
+                currentPositionText = live?.positionText,
+            )
+        }
+
+        /** 依是否搭乘中切換 Widget 顯示狀態（搭乘中優先顯示搭乘卡片；結束搭乘後自動恢復最愛路線）。 */
+        fun resolveWidgetState(
+            dayTypeLabel: String,
+            updated: String,
+            mock: Boolean,
+            error: String?,
+            routes: List<WidgetRoute>,
+            riding: WidgetRidingCard?,
+        ): WidgetState = if (riding != null) {
+            WidgetState(
+                dayTypeLabel = dayTypeLabel,
+                routes = emptyList(),
+                updated = updated,
+                mock = mock,
+                error = error,
+                riding = riding,
+            )
+        } else {
+            WidgetState(
+                dayTypeLabel = dayTypeLabel,
+                routes = routes,
+                updated = updated,
+                mock = mock,
+                error = error,
+                riding = null,
+            )
+        }
 
         /** 依班次表定時刻與即時誤點組裝單列 WidgetRow（抵達時間自動加上誤點並處理跨午夜）。 */
         fun buildRow(
@@ -172,12 +330,38 @@ class RouteWidget : GlanceAppWidget() {
             dayType: DayType,
             live: LiveSnapshot? = repo.cachedLive(),
             updated: String = TraRepository.now().let { "%02d:%02d".format(it.hour, it.minute) },
+            includeRiding: Boolean = true,
         ): WidgetState = try {
-            val selected = repo.selectedWidgetRoutes(dayType).take(2)
             val mock = repo.isMock()
-            WidgetState(
-                dayTypeLabel = dayType.label,
-                routes = selected.map { sel ->
+            val ridingSession = if (includeRiding) repo.ridingStore.session.value else null
+            if (ridingSession != null) {
+                val now = TraRepository.now()
+                val today = now.toLocalDate()
+                val nowMin = now.hour * 60 + now.minute
+                val trip = runCatching {
+                    repo.trainByNo(ridingSession.trainNo, today) ?: repo.trainByNo(ridingSession.trainNo, today.minusDays(1))
+                }.getOrNull()
+                val stationsById = runCatching { repo.stations().associateBy { it.id } }.getOrDefault(emptyMap())
+                val trainLive = live?.trains?.get(ridingSession.trainNo)
+                val ridingCard = buildRidingCard(
+                    session = ridingSession,
+                    trip = trip,
+                    stationsById = stationsById,
+                    live = trainLive,
+                    nowMin = nowMin,
+                    fallbackProgress = repo.ridingStore.progress.value,
+                )
+                resolveWidgetState(
+                    dayTypeLabel = dayType.label,
+                    updated = updated,
+                    mock = mock,
+                    error = live?.error,
+                    routes = emptyList(),
+                    riding = ridingCard,
+                )
+            } else {
+                val selected = repo.selectedWidgetRoutes(dayType).take(2)
+                val routes = selected.map { sel ->
                     val r = sel.route
                     val up = repo.upcoming(r.originId, r.destId, 4, live, prioritizeFavorites = true)
                     WidgetRoute(
@@ -199,11 +383,16 @@ class RouteWidget : GlanceAppWidget() {
                         },
                         emptyText = PinnedSummary(r, up).emptyText,
                     )
-                },
-                updated = updated,
-                mock = mock,
-                error = live?.error,
-            )
+                }
+                resolveWidgetState(
+                    dayTypeLabel = dayType.label,
+                    updated = updated,
+                    mock = mock,
+                    error = live?.error,
+                    routes = routes,
+                    riding = null,
+                )
+            }
         } catch (e: DataSourceException) {
             WidgetState(dayType.label, emptyList(), updated, false, e.message)
         }
@@ -214,15 +403,18 @@ class RouteWidget : GlanceAppWidget() {
         /** 正常刷新（含最多 1 次即時動態；桌面無 Widget 時不動作）。 */
         suspend fun updateAll(context: Context) {
             if (!hasActiveWidgets(context)) return
-            localOnlyRefresh = false
             RouteWidget().updateAll(context)
         }
 
-        /** 純本機刷新（0 次 TDX API 呼叫）：用於每日 00:00、放假狀態切換、規則與最愛變更。 */
+        /** 純本機刷新（0 次 TDX API 呼叫）：用於每日 00:00、放假狀態切換、規則與最愛變更、搭乘中同步。 */
         suspend fun updateAllLocalOnly(context: Context) {
             if (!hasActiveWidgets(context)) return
-            localOnlyRefresh = true
-            RouteWidget().updateAll(context)
+            localOnlyDepth.incrementAndGet()
+            try {
+                RouteWidget().updateAll(context)
+            } finally {
+                localOnlyDepth.decrementAndGet()
+            }
         }
 
         /** 若今天日期或放假狀態與上次不同，立即用本機資料更新 Widget（0 次 TDX API 呼叫）。 */
@@ -247,23 +439,392 @@ class RouteWidget : GlanceAppWidget() {
                 .cornerRadius(22.dp)
                 .padding(spec.outerPaddingDp.dp),
         ) {
-            if (s.routes.isEmpty()) {
-                EmptyStateContent(s, spec)
-            } else {
-                val (routeCount, maxRows) = spec.routeSlice(s.routes.size)
-                val visibleRoutes = s.routes.take(routeCount)
-                visibleRoutes.forEachIndexed { idx, route ->
-                    val topGap = if (idx == 0) 0.dp else 10.dp
-                    RouteSection(
-                        route = route,
-                        state = s,
-                        spec = spec,
-                        maxRows = maxRows,
-                        isPrimaryRoute = idx == 0,
-                        modifier = GlanceModifier.fillMaxWidth().padding(top = topGap),
+            when {
+                s.riding != null -> RidingContent(s.riding, s, spec)
+                s.routes.isEmpty() -> EmptyStateContent(s, spec)
+                else -> {
+                    val (routeCount, maxRows) = spec.routeSlice(s.routes.size)
+                    val visibleRoutes = s.routes.take(routeCount)
+                    visibleRoutes.forEachIndexed { idx, route ->
+                        val topGap = if (idx == 0) 0.dp else 10.dp
+                        RouteSection(
+                            route = route,
+                            state = s,
+                            spec = spec,
+                            maxRows = maxRows,
+                            isPrimaryRoute = idx == 0,
+                            modifier = GlanceModifier.fillMaxWidth().padding(top = topGap),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun RidingContent(riding: WidgetRidingCard, state: WidgetState, spec: WidgetLayoutSpec) {
+        val openTrain = actionStartActivity(ridingDetailIntent(riding.trainNo))
+        val badgeText = if (state.mock && spec.isWide) "搭乘中 · 示範" else "搭乘中"
+
+        // 頂部：醒目青綠「搭乘中」膠囊 + 更新時間 + 重整鈕（重整鈕獨立點擊，其餘區域直開該班次詳情頁）
+        Row(
+            modifier = GlanceModifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(modifier = GlanceModifier.clickable(openTrain)) {
+                RidingBadgePill(badgeText, compact = !spec.isWide)
+            }
+            Spacer(GlanceModifier.defaultWeight().clickable(openTrain))
+            Text(
+                text = state.updated,
+                style = TextStyle(
+                    color = GlancePalette.textSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+                maxLines = 1,
+                modifier = GlanceModifier.padding(end = 6.dp).clickable(openTrain),
+            )
+            RefreshCircleButton(compact = !spec.isWide)
+        }
+
+        when {
+            spec.isWide -> RidingWideCards(riding, spec, openTrain)
+            spec.mode == WidgetLayoutMode.COMPACT_HERO -> RidingHeroOnlyCard(riding, openTrain)
+            else -> RidingCompact2x3Cards(riding, spec, openTrain)
+        }
+    }
+
+    @Composable
+    private fun RidingCompact2x3Cards(
+        riding: WidgetRidingCard,
+        spec: WidgetLayoutSpec,
+        openTrain: androidx.glance.action.Action,
+    ) {
+        val tall = spec.maxRowsSingleRoute >= 3
+        val tightBadge = riding.trainType.length >= 4
+
+        // 主角卡：車種專屬色膠囊 + 車次 + 誤點膠囊 + 大字預計抵達時間與下車站
+        Box(modifier = GlanceModifier.fillMaxWidth().padding(top = if (tall) 8.dp else 6.dp)) {
+            Column(
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .background(GlancePalette.heroCard)
+                    .cornerRadius(16.dp)
+                    .padding(horizontal = 9.dp, vertical = if (tall) 10.dp else 8.dp)
+                    .clickable(openTrain),
+            ) {
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = GlanceModifier.defaultWeight(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TrainTypePill(
+                            trainType = riding.trainType,
+                            fontSp = if (tightBadge) 9 else 10,
+                            compact = true,
+                        )
+                        Text(
+                            text = riding.trainNo,
+                            style = TextStyle(
+                                color = GlancePalette.textPrimary,
+                                fontSize = if (tightBadge) 13.sp else 14.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            maxLines = 1,
+                            modifier = GlanceModifier.padding(start = 3.dp),
+                        )
+                    }
+                    StatusPill(
+                        delay = riding.delayMinutes,
+                        fontSp = if (tightBadge) 10 else 11,
+                        compact = true,
+                    )
+                }
+
+                Text(
+                    text = riding.etaTimeLabel,
+                    style = TextStyle(
+                        color = if (riding.isDelayed) GlancePalette.lateText else GlancePalette.textPrimary,
+                        fontSize = if (tall) 22.sp else 20.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    maxLines = 1,
+                    modifier = GlanceModifier.padding(top = if (tall) 7.dp else 5.dp),
+                )
+
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth().padding(top = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = riding.destLabel,
+                        style = TextStyle(
+                            color = GlancePalette.textPrimary,
+                            fontSize = if (tall) 16.sp else 15.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        maxLines = 1,
+                        modifier = GlanceModifier.defaultWeight(),
+                    )
+                    if (riding.isDelayed && riding.scheduledArrival != riding.estimatedArrival) {
+                        Text(
+                            text = "表定 ${riding.scheduledArrival}",
+                            style = TextStyle(
+                                color = GlancePalette.textSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+
+        // 進度卡：剩 N 站 + 下一站（寬裕高度時附目前位置）
+        Box(modifier = GlanceModifier.fillMaxWidth().padding(top = if (tall) 8.dp else 6.dp)) {
+            Column(
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .background(GlancePalette.card)
+                    .cornerRadius(14.dp)
+                    .padding(horizontal = 10.dp, vertical = if (tall) 10.dp else 8.dp)
+                    .clickable(openTrain),
+            ) {
+                Text(
+                    text = riding.remainingStopsLabel,
+                    style = TextStyle(
+                        color = GlancePalette.accent,
+                        fontSize = if (tall) 17.sp else 15.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    maxLines = 1,
+                )
+                riding.nextStopLabel?.let { nextText ->
+                    Text(
+                        text = nextText,
+                        style = TextStyle(
+                            color = GlancePalette.textPrimary,
+                            fontSize = if (tall) 14.sp else 13.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        maxLines = 1,
+                        modifier = GlanceModifier.padding(top = 3.dp),
+                    )
+                }
+                if (tall && !riding.currentPositionText.isNullOrBlank()) {
+                    Text(
+                        text = "目前：${riding.currentPositionText}",
+                        style = TextStyle(
+                            color = GlancePalette.textSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        maxLines = 1,
+                        modifier = GlanceModifier.padding(top = 4.dp),
                     )
                 }
             }
+        }
+    }
+
+    @Composable
+    private fun RidingHeroOnlyCard(
+        riding: WidgetRidingCard,
+        openTrain: androidx.glance.action.Action,
+    ) {
+        val tightBadge = riding.trainType.length >= 4
+        Box(modifier = GlanceModifier.fillMaxWidth().padding(top = 6.dp)) {
+            Column(
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .background(GlancePalette.heroCard)
+                    .cornerRadius(16.dp)
+                    .padding(horizontal = 9.dp, vertical = 7.dp)
+                    .clickable(openTrain),
+            ) {
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = GlanceModifier.defaultWeight(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TrainTypePill(riding.trainType, fontSp = if (tightBadge) 9 else 10, compact = true)
+                        Text(
+                            text = riding.trainNo,
+                            style = TextStyle(
+                                color = GlancePalette.textPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            maxLines = 1,
+                            modifier = GlanceModifier.padding(start = 3.dp),
+                        )
+                    }
+                    StatusPill(riding.delayMinutes, fontSp = 10, compact = true)
+                }
+                Text(
+                    text = riding.etaHeadline,
+                    style = TextStyle(
+                        color = if (riding.isDelayed) GlancePalette.lateText else GlancePalette.textPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    maxLines = 1,
+                    modifier = GlanceModifier.padding(top = 4.dp),
+                )
+                Text(
+                    text = riding.stopsSummary,
+                    style = TextStyle(
+                        color = GlancePalette.accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    maxLines = 1,
+                    modifier = GlanceModifier.padding(top = 3.dp),
+                )
+            }
+        }
+    }
+
+    @Composable
+    private fun RidingWideCards(
+        riding: WidgetRidingCard,
+        spec: WidgetLayoutSpec,
+        openTrain: androidx.glance.action.Action,
+    ) {
+        val shortHeight = spec.mode == WidgetLayoutMode.COMPACT_HERO
+        // 寬版主角卡：車種＋車次＋誤點膠囊、超大單行「預計 HH:MM 抵 XX」、目前位置與原表定時間
+        Box(modifier = GlanceModifier.fillMaxWidth().padding(top = if (shortHeight) 6.dp else 8.dp)) {
+            Column(
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .background(GlancePalette.heroCard)
+                    .cornerRadius(16.dp)
+                    .padding(horizontal = 12.dp, vertical = if (shortHeight) 7.dp else 10.dp)
+                    .clickable(openTrain),
+            ) {
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = GlanceModifier.defaultWeight(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TrainTypePill(riding.trainType, fontSp = 12, compact = false)
+                        Text(
+                            text = riding.trainNo,
+                            style = TextStyle(
+                                color = GlancePalette.textPrimary,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            maxLines = 1,
+                            modifier = GlanceModifier.padding(start = 6.dp),
+                        )
+                    }
+                    StatusPill(riding.delayMinutes, fontSp = spec.statusSp)
+                }
+
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth().padding(top = if (shortHeight) 4.dp else 6.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    Text(
+                        text = riding.etaTimeLabel,
+                        style = TextStyle(
+                            color = if (riding.isDelayed) GlancePalette.lateText else GlancePalette.textPrimary,
+                            fontSize = if (shortHeight) 20.sp else 23.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = " ${riding.destLabel}",
+                        style = TextStyle(
+                            color = GlancePalette.textPrimary,
+                            fontSize = if (shortHeight) 18.sp else 20.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        maxLines = 1,
+                        modifier = GlanceModifier.padding(bottom = 1.dp),
+                    )
+                }
+
+                if (!shortHeight && !riding.wideDetailText.isNullOrBlank()) {
+                    Text(
+                        text = riding.wideDetailText!!,
+                        style = TextStyle(
+                            color = GlancePalette.textSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        maxLines = 1,
+                        modifier = GlanceModifier.padding(top = 3.dp),
+                    )
+                }
+            }
+        }
+
+        // 寬版進度卡：單行清楚顯示「剩 N 站 · 下一站：XX」
+        Box(modifier = GlanceModifier.fillMaxWidth().padding(top = if (shortHeight) 6.dp else 8.dp)) {
+            Row(
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .background(GlancePalette.card)
+                    .cornerRadius(14.dp)
+                    .padding(horizontal = 12.dp, vertical = if (shortHeight) 6.dp else 10.dp)
+                    .clickable(openTrain),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = riding.remainingStopsLabel,
+                    style = TextStyle(
+                        color = GlancePalette.accent,
+                        fontSize = if (shortHeight) 14.sp else 16.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    maxLines = 1,
+                )
+                riding.nextStopLabel?.let { nextText ->
+                    Text(
+                        text = " · $nextText",
+                        style = TextStyle(
+                            color = GlancePalette.textPrimary,
+                            fontSize = if (shortHeight) 14.sp else 15.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun RidingBadgePill(text: String, compact: Boolean) {
+        Box(
+            modifier = GlanceModifier
+                .background(GlancePalette.ridingBadgeBg)
+                .cornerRadius(999.dp)
+                .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = 3.dp),
+        ) {
+            Text(
+                text = text,
+                style = TextStyle(
+                    color = GlancePalette.white,
+                    fontSize = if (compact) 11.sp else 12.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+                maxLines = 1,
+            )
         }
     }
 
@@ -792,13 +1353,13 @@ class RouteWidget : GlanceAppWidget() {
     }
 
     @Composable
-    private fun StatusPill(delay: Int?, fontSp: Int) {
+    private fun StatusPill(delay: Int?, fontSp: Int, compact: Boolean = false) {
         val isLate = delay != null && delay > 0
         Box(
             modifier = GlanceModifier
                 .background(if (isLate) GlancePalette.lateBg else GlancePalette.onTimeBg)
                 .cornerRadius(999.dp)
-                .padding(horizontal = 8.dp, vertical = 3.dp),
+                .padding(horizontal = if (compact) 6.dp else 8.dp, vertical = if (compact) 2.dp else 3.dp),
         ) {
             Text(
                 text = WidgetThemeColors.statusText(delay),
