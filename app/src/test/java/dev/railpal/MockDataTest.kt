@@ -36,7 +36,7 @@ class MockDataTest {
         // 臺北 → 集集：至少兩次轉乘（員林/彰化 → 二水 → 集集線），或莒光直達二水再轉一次
         val jiji = p.plan("1000", "3434", 7 * 60)
         assertTrue(jiji.isNotEmpty())
-        assertTrue(jiji.all { it.transferStationIds.last() == "3450" })
+        assertTrue(jiji.all { it.transferStationIds.last() == "3430" })
     }
 
     @Test fun liveBoardHasPlausiblePositions() = runTest {

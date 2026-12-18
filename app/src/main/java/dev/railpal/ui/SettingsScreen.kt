@@ -61,7 +61,10 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modif
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("TDX API 金鑰", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        if (state.hasKey) "已設定（加密存放於本機 Android Keystore）。重新輸入可覆蓋。" else "尚未設定。請參考 docs/TDX-setup.md 申請免費會員。",
+                        "目前使用：${state.keySource}。" + when {
+                            vm.repo.hasBuiltInKey -> "此 APK 建置時已從 local.properties 注入金鑰；在這裡輸入會優先使用（加密存放於 Android Keystore）。"
+                            else -> "此 APK 不含內建金鑰。在這裡輸入 Client ID / Secret 後加密存放於 Android Keystore；申請方式見 docs/TDX-setup.md。"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                     )
                     OutlinedTextField(
@@ -76,7 +79,7 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modif
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { vm.saveCredentials(id, secret); id = ""; secret = "" }) { Text("儲存") }
-                        if (state.hasKey) OutlinedButton(onClick = vm::clearCredentials) { Text("刪除金鑰") }
+                        OutlinedButton(onClick = vm::clearCredentials) { Text("刪除設定頁金鑰") }
                     }
                     Text(
                         "金鑰只會傳給 TDX 官方授權伺服器，不會寫入記錄檔或錯誤訊息。",
@@ -117,6 +120,18 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modif
                         valueRange = 2f..15f,
                         steps = 12,
                     )
+                }
+            }
+            ElevatedCard {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("桌面 Widget", style = MaterialTheme.typography.titleMedium)
+                    Text("顯示常用路線接下來 3 班與誤點，每 15 分鐘更新，也可按 Widget 右上角立即更新。", style = MaterialTheme.typography.bodySmall)
+                    val ctx = androidx.compose.ui.platform.LocalContext.current
+                    OutlinedButton(onClick = {
+                        val mgr = android.appwidget.AppWidgetManager.getInstance(ctx)
+                        val provider = android.content.ComponentName(ctx, dev.railpal.widget.RouteWidgetReceiver::class.java)
+                        if (mgr.isRequestPinAppWidgetSupported) mgr.requestPinAppWidget(provider, null, null)
+                    }) { Text("加到主畫面") }
                 }
             }
             ElevatedCard {

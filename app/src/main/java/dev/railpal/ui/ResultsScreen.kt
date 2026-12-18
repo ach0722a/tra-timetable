@@ -1,40 +1,75 @@
 package dev.railpal.ui
 
-import androidx.compose.foundation.BorderStroke
+import android.content.Intent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.outlined.PushPin
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.railpal.data.JourneyOption
+import dev.railpal.data.TraRepository
 import dev.railpal.data.db.HistoryEntity
 import dev.railpal.domain.TimeParser
+import dev.railpal.domain.TrainLive
+import dev.railpal.domain.TrainStationStatus
+
+/** 結果列的即時狀態。 */
+data class RowStatus(val text: String, val color: Color?, val gone: Boolean)
+
+fun rowStatus(o: JourneyOption, live: TrainLive?, isToday: Boolean, nowMin: Int): RowStatus {
+    val leg = o.journey.legs.first()
+    if (live != null) {
+        val pos = leg.trip.indexOf(live.stationId)
+        val passed = pos > leg.fromIndex || (pos == leg.fromIndex && live.status == TrainStationStatus.DEPARTED)
+        return when {
+            passed -> RowStatus("已過站", RailColors.late, true)
+            live.delayMinutes > 0 -> RowStatus("晚${live.delayMinutes}分", RailColors.late, false)
+            else -> RowStatus("準點", null, false)
+        }
+    }
+    return if (isToday && leg.departure < nowMin) RowStatus("已開出", null, true) else RowStatus("", null, false)
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -47,54 +82,103 @@ fun ResultsScreen(
 ) {
     val res = state.result ?: return
     val names = state.stations.associate { it.id to it.name }
-    val pinned = history.any { it.originId == state.origin?.id && it.destId == state.dest?.id && it.pinned }
-    Column(modifier) {
-        TopAppBar(
-            title = {
-                Column {
-                    Text("${state.origin?.name} → ${state.dest?.name}", fontWeight = FontWeight.Bold)
-                    Text(
-                        res.date.format(MainViewModel.dateFmt) + " · " + TimeParser.format(res.afterMinutes) + " 後",
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                }
-            },
-            navigationIcon = { IconButton(onClick = vm::goHome) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") } },
-            actions = {
-                IconButton(onClick = vm::pinCurrent) {
-                    Icon(if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin, "釘選路線")
-                }
-                IconButton(onClick = vm::refreshLive) { Icon(Icons.Default.Refresh, "更新誤點") }
-            },
-        )
-        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ResultFilter.entries.forEach { f ->
-                val n = res.options.count {
-                    when (f) {
-                        ResultFilter.ALL -> true
-                        ResultFilter.DIRECT -> it.journey.isDirect
-                        ResultFilter.TRANSFER -> !it.journey.isDirect
+    val pinned = history.any { it.originId == res.originId && it.destId == res.destId && it.pinned }
+    val list = state.filtered
+    val live = state.live?.trains.orEmpty()
+    val now = TraRepository.now()
+    val isToday = res.date == now.toLocalDate()
+    val nowMin = now.hour * 60 + now.minute
+    val ctx = LocalContext.current
+    var showFilter by remember { mutableStateOf(false) }
+
+    val target = remember(list, state.anchorMinutes, state.timeMode) {
+        if (state.timeMode == TimeMode.ARRIVE) {
+            list.indexOfLast { it.journey.arrival <= state.anchorMinutes }.coerceAtLeast(0)
+        } else {
+            list.indexOfFirst { it.journey.departure >= state.anchorMinutes }.let { if (it < 0) list.lastIndex.coerceAtLeast(0) else it }
+        }
+    }
+    val listState = rememberLazyListState()
+    LaunchedEffect(list, target) {
+        if (list.isNotEmpty()) listState.scrollToItem((target - 1).coerceAtLeast(0))
+    }
+
+    Box(modifier) {
+        Column(Modifier.fillMaxSize()) {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text("${names[res.originId]} → ${names[res.destId]}", fontWeight = FontWeight.Bold)
+                        Text(
+                            res.date.format(MainViewModel.dateFmt) + "・" + state.typeFilter.label + "・" +
+                                (if (state.showingTransfers) "含轉乘" else "直達") + "・${list.size} 班",
+                            style = MaterialTheme.typography.labelSmall,
+                        )
                     }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    titleContentColor = MaterialTheme.colorScheme.onPrimary,
+                    navigationIconContentColor = MaterialTheme.colorScheme.onPrimary,
+                    actionIconContentColor = MaterialTheme.colorScheme.onPrimary,
+                ),
+                navigationIcon = { IconButton(onClick = vm::goHome) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") } },
+                actions = {
+                    IconButton(onClick = vm::openMap) { Icon(Icons.Outlined.Map, "即時地圖") }
+                    IconButton(onClick = vm::pinCurrent) {
+                        Icon(if (pinned) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder, "加入常用路線")
+                    }
+                    IconButton(onClick = { showFilter = true }) { Icon(Icons.Default.FilterList, "篩選") }
+                },
+            )
+            if (state.mock) MockBanner(true, Modifier.fillMaxWidth().padding(8.dp))
+            state.live?.error?.let {
+                Text("即時資料：$it", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            }
+            if (state.transferMode == TransferMode.DIRECT && state.showingTransfers) {
+                Text(
+                    "沒有直達車，以下列出轉乘方案",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
+            if (list.isEmpty()) {
+                Text("這天沒有符合條件的班次。試試看改成「含轉乘」或「全部車種」。", modifier = Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 96.dp)) {
+                itemsIndexed(list, key = { _, o -> o.journey.key }) { _, o ->
+                    val st = rowStatus(o, live[o.journey.legs.first().trip.trainNo], isToday, nowMin)
+                    ResultRow(
+                        o, names, st,
+                        selected = twoPane && state.selected?.journey?.key == o.journey.key,
+                        onClick = { vm.select(o, twoPane) },
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 }
-                FilterChip(selected = state.filter == f, onClick = { vm.setFilter(f) }, label = { Text("${f.label} $n") })
             }
         }
-        state.live?.error?.let {
-            Text("即時資料：$it", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
-        }
-        val list = state.filtered
-        if (list.isEmpty()) {
-            Text(
-                "這個時段之後沒有可搭的班次。可以改查明天或更早的時間。",
-                modifier = Modifier.padding(24.dp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            item { MockBanner(state.mock, Modifier.fillMaxWidth()) }
-            items(list, key = { it.journey.key }) { o ->
-                JourneyCard(o, names, state, selected = twoPane && state.selected?.journey?.key == o.journey.key) {
-                    vm.select(o, twoPane)
+        FloatingActionButton(
+            onClick = {
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, vm.shareText())
+                ctx.startActivity(Intent.createChooser(send, "分享班次"))
+            },
+            containerColor = MaterialTheme.colorScheme.secondary,
+            contentColor = MaterialTheme.colorScheme.onSecondary,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp),
+        ) { Icon(Icons.Default.Share, "分享班次") }
+    }
+
+    if (showFilter) {
+        ModalBottomSheet(onDismissRequest = { showFilter = false }) {
+            Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("車種", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TypeFilter.entries.forEach { f -> FilterChip(state.typeFilter == f, { vm.setType(f) }, label = { Text(f.label) }) }
+                }
+                Text("轉乘", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TransferMode.entries.forEach { f -> FilterChip(state.transferMode == f, { vm.setTransfer(f) }, label = { Text(f.label) }) }
                 }
             }
         }
@@ -102,51 +186,62 @@ fun ResultsScreen(
 }
 
 @Composable
-fun JourneyCard(o: JourneyOption, names: Map<String, String>, state: UiState, selected: Boolean, onClick: () -> Unit) {
+private fun ResultRow(o: JourneyOption, names: Map<String, String>, st: RowStatus, selected: Boolean, onClick: () -> Unit) {
     val j = o.journey
-    val live = state.live?.trains.orEmpty()
-    val firstLive = live[j.legs.first().trip.trainNo]
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        colors = CardDefaults.cardColors(
-            containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-        ),
-        border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+    val faded = st.gone
+    val main = if (faded) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(TimeParser.format(j.departure), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text("  →  ", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(TimeParser.format(j.arrival), style = MaterialTheme.typography.headlineSmall)
-                Spacer(Modifier.weight(1f))
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(TimeParser.duration(j.duration), style = MaterialTheme.typography.labelLarge)
-                    Text(o.fare?.let { "NT$ $it" } ?: "票價 —", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.secondary)
-                }
-            }
-            Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                j.legs.forEachIndexed { i, leg ->
-                    if (i > 0) Text(" › ", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    TrainBadge(leg.trip)
-                }
-                Spacer(Modifier.weight(1f))
-                DelayChip(firstLive)
-            }
-            if (!j.isDirect) {
-                val parts = j.transferStationIds.zip(j.waits).joinToString("、") { (s, w) -> "${names[s] ?: s} 等 $w 分" }
+        Column(Modifier.width(76.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            j.legs.forEach { leg ->
                 Text(
-                    "轉乘 ${j.transfers} 次：$parts",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.tertiary,
-                    modifier = Modifier.padding(top = 4.dp),
+                    leg.trip.typeName.substringBefore("("),
+                    color = if (faded) main else RailColors.fareClass(leg.trip.fareClass),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
                 )
-            }
-            firstLive?.let {
-                Row(Modifier.padding(top = 2.dp)) {
-                    Text("目前：${it.positionText}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.width(4.dp))
-                }
+                Text(leg.trip.trainNo, color = if (faded) main else MaterialTheme.colorScheme.tertiary, fontSize = 17.sp)
             }
         }
+        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(TimeParser.format(j.departure), fontSize = 26.sp, fontWeight = FontWeight.Bold, color = main)
+                Column(Modifier.padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("→", color = MaterialTheme.colorScheme.outline)
+                }
+                Text(TimeParser.format(j.arrival), fontSize = 26.sp, fontWeight = FontWeight.Bold, color = main)
+            }
+            Text(TimeParser.duration(j.duration).replace("小時", "時"), color = MaterialTheme.colorScheme.outline, fontSize = 14.sp)
+            if (!j.isDirect) {
+                Text(
+                    j.transferStationIds.zip(j.waits).joinToString("、") { (s, w) -> "${names[s] ?: s}轉 等${w}分" },
+                    fontSize = 12.sp,
+                    color = if (faded) main else MaterialTheme.colorScheme.tertiary,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+        Text(
+            st.text,
+            color = st.color ?: if (faded) main else MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 15.sp,
+            fontWeight = if (st.color != null) FontWeight.Bold else FontWeight.Normal,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.width(64.dp),
+        )
+        Text(
+            o.fare?.let { (if (o.fareApprox) "約" else "") + "$$it" } ?: "—",
+            color = if (faded) main else MaterialTheme.colorScheme.secondary,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.End,
+            modifier = Modifier.width(64.dp),
+        )
     }
 }

@@ -8,6 +8,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -77,28 +79,32 @@ fun App(vm: MainViewModel, twoPane: Boolean) {
             vm.consumeMessage()
         }
     }
-    BackHandler(enabled = state.stack.size > 1) { vm.back() }
+    BackHandler(enabled = state.stack.size > 1 || (twoPane && state.selected != null)) { vm.back() }
 
-    Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { pad ->
-        Surface(Modifier.fillMaxSize().padding(pad), color = MaterialTheme.colorScheme.background) {
+    Scaffold(snackbarHost = { SnackbarHost(snackbar) }, contentWindowInsets = WindowInsets(0)) { pad ->
+        Surface(Modifier.fillMaxSize().padding(pad).navigationBarsPadding(), color = MaterialTheme.colorScheme.background) {
             when {
                 state.screen == Screen.SETTINGS -> SettingsScreen(state, vm, Modifier.fillMaxSize())
+                state.screen == Screen.MAP -> MapScreen(state, vm, Modifier.fillMaxSize())
                 twoPane -> Row(Modifier.fillMaxSize()) {
-                    Box(Modifier.weight(0.46f).fillMaxHeight()) {
-                        if (state.result != null && state.screen != Screen.HOME) {
-                            ResultsScreen(state, history, vm, twoPane = true, modifier = Modifier.fillMaxSize())
-                        } else {
-                            HomeScreen(state, history, vm, Modifier.fillMaxSize())
+                    Box(Modifier.weight(0.5f).fillMaxHeight()) {
+                        when (state.screen) {
+                            Screen.BOARD -> BoardScreen(state, vm, twoPane = true, modifier = Modifier.fillMaxSize())
+                            Screen.RESULTS, Screen.DETAIL ->
+                                if (state.result != null) ResultsScreen(state, history, vm, twoPane = true, modifier = Modifier.fillMaxSize())
+                                else HomeScreen(state, history, vm, twoPane = true, modifier = Modifier.fillMaxSize())
+                            else -> HomeScreen(state, history, vm, twoPane = true, modifier = Modifier.fillMaxSize())
                         }
                     }
                     VerticalDivider(Modifier.width(1.dp))
-                    Box(Modifier.weight(0.54f).fillMaxHeight()) {
+                    Box(Modifier.weight(0.5f).fillMaxHeight()) {
                         DetailScreen(state.selected, state, vm, showBack = false, modifier = Modifier.fillMaxSize())
                     }
                 }
                 state.screen == Screen.DETAIL -> DetailScreen(state.selected, state, vm, showBack = true, modifier = Modifier.fillMaxSize())
-                state.screen == Screen.RESULTS -> ResultsScreen(state, history, vm, twoPane = false, modifier = Modifier.fillMaxSize())
-                else -> HomeScreen(state, history, vm, Modifier.fillMaxSize())
+                state.screen == Screen.BOARD -> BoardScreen(state, vm, twoPane = false, modifier = Modifier.fillMaxSize())
+                state.screen == Screen.RESULTS && state.result != null -> ResultsScreen(state, history, vm, twoPane = false, modifier = Modifier.fillMaxSize())
+                else -> HomeScreen(state, history, vm, twoPane = false, modifier = Modifier.fillMaxSize())
             }
         }
     }

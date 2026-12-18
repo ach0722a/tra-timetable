@@ -6,10 +6,10 @@
     <path android:strokeColor="#FFFFFF" android:strokeWidth="4" android:strokeLineCap="round"
         android:fillColor="#00000000" android:pathData="M44,84 C50,66 60,52 80,44" />
     <!-- 枕木 -->
-    <path android:strokeColor="#B9ECE6" android:strokeWidth="3" android:strokeLineCap="round"
+    <path android:strokeColor="#DDE1FF" android:strokeWidth="3" android:strokeLineCap="round"
         android:pathData="M36,72 L46,77 M40,62 L50,68 M46,53 L55,60 M53,45 L61,53 M61,39 L67,48" />
     <!-- 時鐘點 -->
     <path android:fillColor="#FFB547" android:pathData="M74,64 m-10,0 a10,10 0 1,0 20,0 a10,10 0 1,0 -20,0" />
-    <path android:strokeColor="#0F6D6A" android:strokeWidth="2.5" android:strokeLineCap="round"
+    <path android:strokeColor="#34479E" android:strokeWidth="2.5" android:strokeLineCap="round"
         android:pathData="M74,58 L74,64 L78,67" />
 </vector>

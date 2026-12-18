@@ -3,6 +3,7 @@ package dev.railpal.data.db
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import dev.railpal.domain.Station
 import dev.railpal.domain.StopTime
 import dev.railpal.domain.Trip
 
@@ -12,7 +13,15 @@ data class StationEntity(
     val id: String,
     val name: String,
     val nameEn: String,
-)
+    val lat: Double?,
+    val lon: Double?,
+) {
+    fun toStation() = Station(id, name, nameEn, lat, lon)
+
+    companion object {
+        fun from(sourceId: String, s: Station) = StationEntity(sourceId, s.id, s.name, s.nameEn, s.lat, s.lon)
+    }
+}
 
 @Entity(tableName = "trips", primaryKeys = ["sourceId", "date", "trainNo"])
 data class TripEntity(

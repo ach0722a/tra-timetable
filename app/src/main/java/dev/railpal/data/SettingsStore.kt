@@ -20,6 +20,7 @@ data class AppSettings(
 class SettingsStore(private val context: Context) {
     private val forceMockKey = booleanPreferencesKey("force_mock")
     private val minTransferKey = intPreferencesKey("min_transfer")
+    private val seededKey = booleanPreferencesKey("seeded_defaults")
 
     val settings: Flow<AppSettings> = context.settingsStore.data.map {
         AppSettings(
@@ -29,6 +30,10 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun current(): AppSettings = settings.first()
+
+    suspend fun seeded(): Boolean = context.settingsStore.data.first()[seededKey] ?: false
+
+    suspend fun markSeeded() = context.settingsStore.edit { it[seededKey] = true }
 
     suspend fun setForceMock(v: Boolean) = context.settingsStore.edit { it[forceMockKey] = v }
 

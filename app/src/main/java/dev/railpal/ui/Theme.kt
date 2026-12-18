@@ -9,36 +9,36 @@ import androidx.compose.ui.graphics.Color
 import dev.railpal.domain.FareClass
 
 private val Light = lightColorScheme(
-    primary = Color(0xFF0F6D6A),
+    primary = Color(0xFF34479E),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFB9ECE6),
-    onPrimaryContainer = Color(0xFF00201F),
+    primaryContainer = Color(0xFFDDE1FF),
+    onPrimaryContainer = Color(0xFF00105C),
     secondary = Color(0xFF9A5B00),
     onSecondary = Color.White,
     secondaryContainer = Color(0xFFFFDDB3),
     onSecondaryContainer = Color(0xFF2E1800),
-    tertiary = Color(0xFF3F5F90),
-    background = Color(0xFFF6FAF8),
-    surface = Color(0xFFF6FAF8),
-    surfaceContainer = Color(0xFFEAF1EE),
-    surfaceContainerHigh = Color(0xFFE2EBE8),
+    tertiary = Color(0xFF00696E),
+    background = Color(0xFFF8F8FC),
+    surface = Color(0xFFF8F8FC),
+    surfaceContainer = Color(0xFFEEEFF6),
+    surfaceContainerHigh = Color(0xFFE6E7F1),
     error = Color(0xFFB3261E),
 )
 
 private val Dark = darkColorScheme(
-    primary = Color(0xFF8CD5CE),
-    onPrimary = Color(0xFF003735),
-    primaryContainer = Color(0xFF00504D),
-    onPrimaryContainer = Color(0xFFB9ECE6),
+    primary = Color(0xFFB9C3FF),
+    onPrimary = Color(0xFF0E2178),
+    primaryContainer = Color(0xFF283C8F),
+    onPrimaryContainer = Color(0xFFDDE1FF),
     secondary = Color(0xFFFFB95C),
     onSecondary = Color(0xFF4B2800),
     secondaryContainer = Color(0xFF6B3D00),
     onSecondaryContainer = Color(0xFFFFDDB3),
-    tertiary = Color(0xFFA9C7FF),
-    background = Color(0xFF0E1514),
-    surface = Color(0xFF0E1514),
-    surfaceContainer = Color(0xFF1A2221),
-    surfaceContainerHigh = Color(0xFF242D2B),
+    tertiary = Color(0xFF80D4DA),
+    background = Color(0xFF121318),
+    surface = Color(0xFF121318),
+    surfaceContainer = Color(0xFF1E1F26),
+    surfaceContainerHigh = Color(0xFF292A31),
 )
 
 @Composable

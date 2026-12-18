@@ -74,7 +74,7 @@ fun DetailScreen(
     val live = state.live?.trains.orEmpty()
     val ctx = LocalContext.current
     val now = TraRepository.now()
-    val isToday = state.result?.date == now.toLocalDate()
+    val isToday = (state.result?.date ?: now.toLocalDate()) == now.toLocalDate()
     val nowMin = if (isToday) now.hour * 60 + now.minute else null
     val slack = DelayMerger.transferSlack(j, live) { TraRepository.transferOverrides[it] ?: vm.settings.value.minTransfer }
 
@@ -102,7 +102,7 @@ fun DetailScreen(
                             buildString {
                                 append(TimeParser.duration(j.duration))
                                 append(if (j.isDirect) " · 直達" else " · 轉乘 ${j.transfers} 次")
-                                option.fare?.let { append(" · 全票 NT$ $it") }
+                                option.fare?.let { append(if (option.fareApprox) " · 全票約 NT$ $it（各段票價加總可能不同）" else " · 全票 NT$ $it") }
                             },
                             style = MaterialTheme.typography.bodyMedium,
                         )

@@ -1,0 +1,84 @@
+package dev.railpal
+
+import dev.railpal.data.JourneyOption
+import dev.railpal.data.tdx.TdxMapper
+import dev.railpal.domain.FareClass
+import dev.railpal.domain.Journey
+import dev.railpal.domain.Leg
+import dev.railpal.domain.StopTime
+import dev.railpal.domain.TrainLive
+import dev.railpal.domain.TrainStationStatus
+import dev.railpal.domain.Trip
+import dev.railpal.ui.TypeFilter
+import dev.railpal.ui.UiState
+import dev.railpal.ui.rowStatus
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class FilterAndFareTest {
+    @Test fun faresIgnoreRoundTheIslandDirection() {
+        val body = """{"ODFares":[
+          {"Direction":0,"TrainType":6,"TravelDistance":797.8,"Fares":[{"TicketType":1,"FareClass":1,"CabinClass":1,"Price":1246}]},
+          {"Direction":0,"TrainType":2,"TravelDistance":797.8,"Fares":[{"TicketType":1,"FareClass":1,"CabinClass":1,"Price":1932}]},
+          {"Direction":1,"TrainType":6,"TravelDistance":78.1,"Fares":[{"TicketType":1,"FareClass":1,"CabinClass":1,"Price":114},{"TicketType":1,"FareClass":3,"CabinClass":1,"Price":57}]},
+          {"Direction":1,"TrainType":4,"TravelDistance":78.1,"Fares":[{"TicketType":1,"FareClass":1,"CabinClass":1,"Price":137}]},
+          {"Direction":1,"TrainType":2,"TravelDistance":78.1,"Fares":[{"TicketType":1,"FareClass":1,"CabinClass":1,"Price":177}]}
+        ]}"""
+        val f = TdxMapper.fares(body)
+        assertEquals(177, f[FareClass.EXPRESS])
+        assertEquals(137, f[FareClass.CHUKUANG])
+        assertEquals(114, f[FareClass.LOCAL])
+    }
+
+    /** 實際 TDX 新竹→花壇回應的節錄：普快（7）比區間便宜，不能被當成區間票價。 */
+    @Test fun faresMapByTrainTypeCodeNotCheapest() {
+        val body = """{"ODFares":[
+          {"Direction":1,"TrainType":3,"TravelDistance":110.9,"Fares":[{"TicketType":1,"FareClass":1,"CabinClass":1,"Price":349},{"TicketType":1,"FareClass":3,"CabinClass":1,"Price":175}]},
+          {"Direction":1,"TrainType":4,"TravelDistance":110.9,"Fares":[{"TicketType":1,"FareClass":1,"CabinClass":1,"Price":269}]},
+          {"Direction":1,"TrainType":6,"TravelDistance":110.9,"Fares":[{"TicketType":1,"FareClass":1,"CabinClass":1,"Price":225}]},
+          {"Direction":1,"TrainType":7,"TravelDistance":110.9,"Fares":[{"TicketType":1,"FareClass":1,"CabinClass":1,"Price":118}]},
+          {"Direction":0,"TrainType":6,"TravelDistance":765,"Fares":[{"TicketType":1,"FareClass":1,"CabinClass":1,"Price":1199}]}
+        ]}"""
+        assertEquals(mapOf(FareClass.EXPRESS to 349, FareClass.CHUKUANG to 269, FareClass.LOCAL to 225), TdxMapper.fares(body))
+    }
+
+    @Test fun suspendedTrainsAndStopsSkipped() {
+        val body = """{"TrainTimetables":[
+          {"TrainInfo":{"TrainNo":"1","TrainTypeName":{"Zh_tw":"區間"},"SuspendedFlag":1},"StopTimes":[{"StopSequence":1,"StationID":"A","DepartureTime":"10:00"},{"StopSequence":2,"StationID":"B","ArrivalTime":"10:10"}]},
+          {"TrainInfo":{"TrainNo":"2","TrainTypeName":{"Zh_tw":"區間"}},"StopTimes":[
+            {"StopSequence":1,"StationID":"A","DepartureTime":"11:00"},
+            {"StopSequence":2,"StationID":"X","ArrivalTime":"11:05","DepartureTime":"11:06","SuspendedFlag":1},
+            {"StopSequence":3,"StationID":"B","ArrivalTime":"11:10"}]}]}"""
+        val trips = TdxMapper.timetable(body)
+        assertEquals(listOf("2"), trips.map { it.trainNo })
+        assertEquals(listOf("A", "B"), trips[0].stops.map { it.stationId })
+    }
+
+    private fun trip(no: String, type: String) = Trip(no, type, 0, listOf(StopTime("A", 600, 600), StopTime("B", 650, 651), StopTime("C", 700, 700)))
+    private val express = Journey(listOf(Leg(trip("101", "自強"), 0, 2)))
+    private val local = Journey(listOf(Leg(trip("2203", "區間"), 0, 2)))
+    private val mixed = Journey(listOf(Leg(trip("103", "自強"), 0, 1), Leg(trip("2205", "區間快"), 1, 2)))
+
+    @Test fun typeFilter() {
+        assertTrue(UiState.matchesType(express, TypeFilter.RESERVED))
+        assertFalse(UiState.matchesType(local, TypeFilter.RESERVED))
+        assertTrue(UiState.matchesType(local, TypeFilter.LOCAL))
+        assertFalse(UiState.matchesType(mixed, TypeFilter.LOCAL))
+        assertFalse(UiState.matchesType(mixed, TypeFilter.RESERVED))
+        assertTrue(UiState.matchesType(mixed, TypeFilter.ALL))
+    }
+
+    @Test fun rowStatusReflectsLivePosition() {
+        val o = JourneyOption(Journey(listOf(Leg(trip("2203", "區間"), 1, 2))), 225) // 從 B 上車
+        fun live(st: String, s: TrainStationStatus, d: Int) = TrainLive("2203", d, st, st, s, null)
+        assertEquals("已過站", rowStatus(o, live("C", TrainStationStatus.APPROACHING, 0), true, 0).text)
+        assertEquals("已過站", rowStatus(o, live("B", TrainStationStatus.DEPARTED, 3), true, 0).text)
+        assertEquals("晚3分", rowStatus(o, live("A", TrainStationStatus.DEPARTED, 3), true, 0).text)
+        assertEquals("準點", rowStatus(o, live("B", TrainStationStatus.AT_STATION, 0), true, 0).text)
+        assertTrue(rowStatus(o, null, true, 700).gone)
+        assertFalse(rowStatus(o, null, false, 700).gone)
+        assertEquals("", rowStatus(o, null, true, 600).text)
+    }
+}

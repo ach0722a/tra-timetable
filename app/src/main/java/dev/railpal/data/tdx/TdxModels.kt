@@ -15,9 +15,13 @@ import kotlinx.serialization.json.Json
 data class TdxName(@SerialName("Zh_tw") val zh: String? = null, @SerialName("En") val en: String? = null)
 
 @Serializable
+data class TdxPosition(@SerialName("PositionLat") val lat: Double? = null, @SerialName("PositionLon") val lon: Double? = null)
+
+@Serializable
 data class TdxStation(
     @SerialName("StationID") val id: String = "",
     @SerialName("StationName") val name: TdxName = TdxName(),
+    @SerialName("StationPosition") val position: TdxPosition? = null,
 )
 
 @Serializable
@@ -29,6 +33,7 @@ data class TdxTrainInfo(
     @SerialName("Direction") val direction: Int = 0,
     @SerialName("TrainTypeName") val typeName: TdxName = TdxName(),
     @SerialName("Note") val note: String? = null,
+    @SerialName("SuspendedFlag") val suspended: Int = 0,
 )
 
 @Serializable
@@ -37,6 +42,7 @@ data class TdxStopTime(
     @SerialName("StationID") val stationId: String = "",
     @SerialName("ArrivalTime") val arrival: String? = null,
     @SerialName("DepartureTime") val departure: String? = null,
+    @SerialName("SuspendedFlag") val suspended: Int = 0,
 )
 
 @Serializable
@@ -73,6 +79,7 @@ data class TdxFare(
 data class TdxOdFare(
     @SerialName("TrainType") val trainType: Int = 0,
     @SerialName("Fares") val fares: List<TdxFare> = emptyList(),
+    @SerialName("TravelDistance") val distance: Double? = null,
 )
 
 @Serializable
@@ -96,12 +103,18 @@ object TdxMapper {
     fun stations(body: String): List<Station> =
         json.decodeFromString<TdxStationResponse>(body).stations
             .filter { it.id.isNotBlank() }
-            .map { Station(it.id, it.name.zh.orEmpty(), it.name.en.orEmpty()) }
+            .map {
+                Station(
+                    it.id, it.name.zh.orEmpty(), it.name.en.orEmpty(),
+                    it.position?.lat, it.position?.lon,
+                )
+            }
 
     fun timetable(body: String): List<Trip> =
         json.decodeFromString<TdxTimetableResponse>(body).timetables.mapNotNull { tt ->
+            if (tt.info.suspended == 1) return@mapNotNull null
             val stops = TimeParser.normalizeStops(
-                tt.stops.sortedBy { it.seq }.map { RawStop(it.stationId, it.arrival, it.departure) },
+                tt.stops.filter { it.suspended != 1 }.sortedBy { it.seq }.map { RawStop(it.stationId, it.arrival, it.departure) },
             )
             if (stops.size < 2 || tt.info.trainNo.isBlank()) null
             else Trip(
@@ -139,18 +152,35 @@ object TdxMapper {
             )
         }
 
+    /** TDX ODFare TrainType 代碼（與時刻表 TrainTypeCode 相同）→ 票價等級。7（普快）不採用。 */
+    private val fareCodes = mapOf(
+        FareClass.EXPRESS to listOf(3, 1, 2, 11, 12),
+        FareClass.CHUKUANG to listOf(4),
+        FareClass.LOCAL to listOf(6, 10, 5),
+    )
+
     /**
-     * 取成人、標準座、一般票的價格，依高低對應自強 > 莒光 > 區間/復興。
-     * （TDX ODFare 的 TrainType 代碼版本間有差異，以價格排序最穩定。）
+     * 取成人（FareClass 1）、標準座、一般票。
+     * 同一起訖站可能同時有「順行繞島」與「逆行」兩種里程（例如新竹→花壇有 765 km 的環島方向），只採用最短里程那組。
+     * 依 TrainType 代碼對應自強／莒光／區間；代碼都對不上時才退回用價格高低排序。
      */
     fun fares(body: String): Map<FareClass, Int> {
-        val prices = json.decodeFromString<TdxOdFareResponse>(body).odFares.mapNotNull { od ->
-            od.fares.filter { it.fareClass == 1 && it.cabinClass == 1 && it.ticketType == 1 }
-                .ifEmpty { od.fares }
-                .minOfOrNull { it.price }
-                ?.toInt()
-        }.filter { it > 0 }.distinct().sortedDescending()
-        if (prices.isEmpty()) return emptyMap()
+        val all = json.decodeFromString<TdxOdFareResponse>(body).odFares
+        val shortest = all.mapNotNull { it.distance }.minOrNull()
+        val priceByType = all.filter { shortest == null || it.distance == null || it.distance <= shortest + 0.01 }
+            .mapNotNull { od ->
+                od.fares.filter { it.fareClass == 1 && it.cabinClass == 1 && it.ticketType == 1 }
+                    .ifEmpty { od.fares.filter { it.fareClass == 1 } }
+                    .minOfOrNull { it.price }
+                    ?.toInt()?.takeIf { it > 0 }
+                    ?.let { od.trainType to it }
+            }.toMap()
+        if (priceByType.isEmpty()) return emptyMap()
+        val byCode = fareCodes.mapNotNull { (cls, codes) ->
+            codes.firstNotNullOfOrNull { priceByType[it] }?.let { cls to it }
+        }.toMap()
+        if (byCode.isNotEmpty()) return byCode
+        val prices = priceByType.values.distinct().sortedDescending()
         return mapOf(
             FareClass.EXPRESS to prices.first(),
             FareClass.CHUKUANG to prices.getOrElse(1) { prices.first() },

@@ -22,4 +22,4 @@ interface TraDataSource {
 }
 
 /** 給使用者看的錯誤，不包含任何金鑰或伺服器回應內容。 */
-class DataSourceException(message: String, cause: Throwable? = null) : Exception(message, cause)
+open class DataSourceException(message: String, cause: Throwable? = null) : Exception(message, cause)

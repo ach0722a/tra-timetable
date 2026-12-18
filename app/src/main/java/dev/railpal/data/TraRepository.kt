@@ -1,38 +1,52 @@
 package dev.railpal.data
 
 import android.content.Context
+import dev.railpal.BuildConfig
 import dev.railpal.data.db.AppDatabase
 import dev.railpal.data.db.FareEntity
 import dev.railpal.data.db.HistoryEntity
 import dev.railpal.data.db.StationEntity
 import dev.railpal.data.db.TripEntity
 import dev.railpal.data.mock.MockDataSource
+import dev.railpal.data.tdx.TdxCredentials
 import dev.railpal.data.tdx.TdxDataSource
 import dev.railpal.domain.DelayMerger
 import dev.railpal.domain.FareClass
 import dev.railpal.domain.Journey
 import dev.railpal.domain.JourneyPlanner
+import dev.railpal.domain.Leg
 import dev.railpal.domain.Station
 import dev.railpal.domain.StopTime
 import dev.railpal.domain.TrainLive
 import dev.railpal.domain.Trip
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
-data class JourneyOption(val journey: Journey, val fare: Int?)
+/** fareApprox = true 表示轉乘方案以起訖站票價（取各段最高車種）估算。 */
+data class JourneyOption(val journey: Journey, val fare: Int?, val fareApprox: Boolean = false)
 
 data class SearchResult(
+    val originId: String,
+    val destId: String,
     val date: LocalDate,
-    val afterMinutes: Int,
     val options: List<JourneyOption>,
     val sourceId: String,
 )
 
 data class LiveSnapshot(val trains: Map<String, TrainLive>, val fetchedAt: Long, val error: String?)
+
+/** 車站看板的一列：某車次在該站的到／離站。 */
+data class BoardEntry(val trip: Trip, val stopIndex: Int) {
+    val stop: StopTime get() = trip.stops[stopIndex]
+    val isTerminal: Boolean get() = stopIndex == trip.stops.lastIndex
+    val isOrigin: Boolean get() = stopIndex == 0
+}
 
 class TraRepository(context: Context) {
     private val db = AppDatabase.get(context)
@@ -41,12 +55,13 @@ class TraRepository(context: Context) {
     val credentials = CredentialStore(context)
     val settings = SettingsStore(context)
 
-    private val tdx = TdxDataSource({ credentials.load() })
+    private val tdx = TdxDataSource({ effectiveCredentials() })
     private val mock = MockDataSource()
 
     private val plannerLock = Mutex()
-    private var plannerCache: Triple<String, LocalDate, Int>? = null
+    private var plannerKey: String? = null
     private var planner: JourneyPlanner? = null
+    private val searchCache = LinkedHashMap<String, SearchResult>()
     private var tripsCache: Triple<String, LocalDate, Map<String, Trip>>? = null
 
     private val liveLock = Mutex()
@@ -55,19 +70,31 @@ class TraRepository(context: Context) {
     companion object {
         val zone: ZoneId = ZoneId.of("Asia/Taipei")
         const val HISTORY_KEEP = 100
-        const val LIVE_TTL_MS = 45_000L
+        /** TDX 一般會員每分鐘只有 5 次，即時資料快取 90 秒。 */
+        const val LIVE_TTL_MS = 90_000L
         const val FARE_TTL_MS = 30L * 24 * 3600 * 1000
+
+        /** 主人的常用路線：第一次開啟時預設釘選。 */
+        const val DEFAULT_ORIGIN = "1210" // 新竹
+        const val DEFAULT_DEST = "3370" // 花壇
 
         /** 大站跨月台較遠，轉乘時間抓寬一點。 */
         val transferOverrides = mapOf("1000" to 7, "3300" to 7, "4400" to 7, "1210" to 6, "3360" to 6)
 
         fun now(): ZonedDateTime = ZonedDateTime.now(zone)
+        fun nowMinutes(): Int = now().let { it.hour * 60 + it.minute }
     }
 
+    /** App 內設定頁輸入的金鑰優先；沒有的話用建置時從 local.properties 注入的金鑰。 */
+    suspend fun effectiveCredentials(): TdxCredentials? =
+        credentials.load()?.takeIf { it.isComplete }
+            ?: TdxCredentials(BuildConfig.TDX_CLIENT_ID, BuildConfig.TDX_CLIENT_SECRET).takeIf { it.isComplete }
+
+    val hasBuiltInKey: Boolean get() = BuildConfig.TDX_CLIENT_ID.isNotBlank() && BuildConfig.TDX_CLIENT_SECRET.isNotBlank()
+
     suspend fun source(): TraDataSource {
-        val s = settings.current()
-        if (s.forceMock) return mock
-        return if (credentials.load()?.isComplete == true) tdx else mock
+        if (settings.current().forceMock) return mock
+        return if (effectiveCredentials() != null) tdx else mock
     }
 
     suspend fun isMock(): Boolean = source().sourceId == mock.sourceId
@@ -75,9 +102,9 @@ class TraRepository(context: Context) {
     suspend fun stations(): List<Station> {
         val src = source()
         val cached = dao.stations(src.sourceId)
-        if (cached.isNotEmpty()) return cached.map { Station(it.id, it.name, it.nameEn) }
+        if (cached.isNotEmpty()) return cached.map { it.toStation() }
         val fresh = src.stations()
-        dao.insertStations(fresh.map { StationEntity(src.sourceId, it.id, it.name, it.nameEn) })
+        dao.insertStations(fresh.map { StationEntity.from(src.sourceId, it) })
         return fresh
     }
 
@@ -99,34 +126,28 @@ class TraRepository(context: Context) {
         return trips
     }
 
-    /** 搜尋用的車次集合：當日車次 + 前一日跨午夜仍在行駛的車次（若已快取）。 */
-    private suspend fun tripsForSearch(date: LocalDate, after: Int): List<Trip> {
+    /** 搜尋用的車次：當日車次 + 前一日跨午夜仍在行駛的車次（若已快取，不額外打 API）。 */
+    private suspend fun tripsForSearch(date: LocalDate): List<Trip> {
         val today = timetable(date)
-        if (after >= 180) return today
         val src = source()
         val yKey = date.minusDays(1).toString()
         if (dao.meta(src.sourceId, yKey) == null) return today
         val carried = dao.trips(src.sourceId, yKey).map { it.toTrip() }
             .filter { it.stops.last().arrival > 1440 }
-            .map { t ->
-                t.copy(
-                    trainNo = t.trainNo,
-                    stops = t.stops.map { StopTime(it.stationId, it.arrival - 1440, it.departure - 1440) },
-                )
-            }
+            .map { t -> t.copy(stops = t.stops.map { StopTime(it.stationId, it.arrival - 1440, it.departure - 1440) }) }
         return today + carried
     }
 
-    private suspend fun plannerFor(date: LocalDate, after: Int): JourneyPlanner = plannerLock.withLock {
+    private suspend fun plannerFor(date: LocalDate): JourneyPlanner = plannerLock.withLock {
         val src = source()
         val minTransfer = settings.current().minTransfer
-        val bucket = if (after < 180) 0 else 1
-        val k = Triple(src.sourceId + "#" + bucket, date, minTransfer)
-        planner?.takeIf { plannerCache == k }?.let { return it }
-        val trips = tripsForSearch(date, after)
+        val k = "${src.sourceId}/$date/$minTransfer"
+        planner?.takeIf { plannerKey == k }?.let { return it }
+        val trips = tripsForSearch(date)
         JourneyPlanner(trips, minTransfer, transferOverrides).also {
             planner = it
-            plannerCache = k
+            plannerKey = k
+            searchCache.clear()
         }
     }
 
@@ -138,30 +159,39 @@ class TraRepository(context: Context) {
         return m
     }
 
-    suspend fun search(originId: String, destId: String, date: LocalDate, after: Int, withFares: Boolean = true): SearchResult {
+    /** 整天的班次（直達＋值得的轉乘方案），依出發時間排序；篩選與捲動在畫面端處理。 */
+    suspend fun search(originId: String, destId: String, date: LocalDate, withFares: Boolean = true): SearchResult {
         val src = source()
-        val p = plannerFor(date, after)
-        val journeys = p.plan(originId, destId, after)
-        val options = journeys.map { j -> JourneyOption(j, if (withFares) fareOf(j) else null) }
-        return SearchResult(date, after, options, src.sourceId)
+        val p = plannerFor(date)
+        val key = "${src.sourceId}/$date/$originId/$destId"
+        val base = searchCache[key] ?: withContext(Dispatchers.Default) {
+            val journeys = p.plan(originId, destId, 0, maxTransferOptions = 80)
+            SearchResult(originId, destId, date, journeys.map { JourneyOption(it, null) }, src.sourceId)
+        }.also {
+            searchCache[key] = it
+            while (searchCache.size > 20) searchCache.remove(searchCache.keys.first())
+        }
+        if (!withFares) return base
+        val od = fareTable(originId, destId)
+        val priced = base.options.map { o ->
+            val j = o.journey
+            if (j.isDirect) {
+                o.copy(fare = od?.get(j.legs[0].trip.fareClass))
+            } else {
+                // TDX 每分鐘只能呼叫 5 次：轉乘不逐段查價，以起訖站票價、各段最高車種估算
+                val cls = j.legs.minOf { it.trip.fareClass.ordinal }.let { FareClass.entries[it] }
+                o.copy(fare = od?.get(cls), fareApprox = true)
+            }
+        }
+        return base.copy(options = priced)
     }
 
     suspend fun minTransfer(stationId: String): Int =
         transferOverrides[stationId] ?: settings.current().minTransfer
 
-    /** 方案總票價：各段依車種等級加總（轉乘實際購票規則可能略有差異）。 */
-    suspend fun fareOf(j: Journey): Int? {
-        var sum = 0
-        for (leg in j.legs) {
-            val f = fareTable(leg.from.stationId, leg.to.stationId) ?: return null
-            sum += f[leg.trip.fareClass] ?: return null
-        }
-        return sum
-    }
-
     private val fareMemo = HashMap<String, Map<FareClass, Int>?>()
 
-    private suspend fun fareTable(o: String, d: String): Map<FareClass, Int>? {
+    suspend fun fareTable(o: String, d: String): Map<FareClass, Int>? {
         val src = source()
         val memoKey = "${src.sourceId}/$o/$d"
         if (fareMemo.containsKey(memoKey)) return fareMemo[memoKey]
@@ -174,54 +204,74 @@ class TraRepository(context: Context) {
                     cached.local?.let { put(FareClass.LOCAL, it) }
                 }
             } else {
-                runCatching { src.fares(o, d) }.getOrNull()?.also {
-                    if (it.isNotEmpty()) {
-                        dao.insertFare(
-                            FareEntity(
-                                src.sourceId, o, d, it[FareClass.EXPRESS], it[FareClass.CHUKUANG], it[FareClass.LOCAL],
-                                System.currentTimeMillis(),
-                            ),
-                        )
-                    }
+                val fetched = runCatching { src.fares(o, d) }.getOrNull()
+                if (!fetched.isNullOrEmpty()) {
+                    dao.insertFare(
+                        FareEntity(
+                            src.sourceId, o, d, fetched[FareClass.EXPRESS], fetched[FareClass.CHUKUANG], fetched[FareClass.LOCAL],
+                            System.currentTimeMillis(),
+                        ),
+                    )
+                } else {
+                    // 失敗不記憶，下次再試
+                    return null
                 }
+                fetched
             }
         fareMemo[memoKey] = result
         return result
     }
 
-    /** 即時動態（全線一次取回，短暫快取）。失敗時回傳空資料與錯誤訊息，不會中斷查詢。 */
+    /** 即時動態（全線一次取回，短暫快取）。失敗時沿用上一份資料並帶錯誤訊息，不會中斷查詢。 */
     suspend fun live(force: Boolean = false): LiveSnapshot = liveLock.withLock {
         val src = source()
         val now = System.currentTimeMillis()
-        liveCache?.takeIf { !force && it.first == src.sourceId && now - it.second.fetchedAt < LIVE_TTL_MS }
-            ?.let { return it.second }
+        liveCache?.takeIf {
+            it.first == src.sourceId && now - it.second.fetchedAt < if (force) 20_000 else LIVE_TTL_MS
+        }?.let { return it.second }
         val snap = try {
             val entries = src.liveBoard()
             val trips = runCatching { tripsByNo(now().toLocalDate()) }.getOrDefault(emptyMap())
             LiveSnapshot(DelayMerger.latestByTrain(entries, trips), now, null)
         } catch (e: DataSourceException) {
-            LiveSnapshot(liveCache?.second?.trains ?: emptyMap(), now, e.message)
+            LiveSnapshot(liveCache?.second?.trains ?: emptyMap(), liveCache?.second?.fetchedAt ?: 0, e.message)
         }
         liveCache = src.sourceId to snap
         snap
     }
 
+    /** 車站看板：今日經過該站的車次（依該站時刻排序），不另外呼叫 API。 */
+    suspend fun stationBoard(stationId: String, date: LocalDate = now().toLocalDate()): List<BoardEntry> =
+        timetable(date).mapNotNull { t ->
+            val i = t.indexOf(stationId)
+            if (i < 0) null else BoardEntry(t, i)
+        }.sortedBy { it.stop.departure }
+
+    suspend fun trainByNo(no: String, date: LocalDate = now().toLocalDate()): Trip? =
+        tripsByNo(date)[no.trim().trimStart('0').ifEmpty { "0" }] ?: tripsByNo(date)[no.trim()]
+
+    /** 把整個車次包成一個「從首站到終點」的行程，方便重用詳情畫面。 */
+    fun wholeTrip(t: Trip) = JourneyOption(Journey(listOf(Leg(t, 0, t.stops.lastIndex))), null)
+
     /** 每日同步：車站、今天、明天的時刻表，並清掉過期資料。 */
     suspend fun dailySync() {
         val src = source()
         val fresh = src.stations()
-        if (fresh.isNotEmpty()) dao.insertStations(fresh.map { StationEntity(src.sourceId, it.id, it.name, it.nameEn) })
+        if (fresh.isNotEmpty()) dao.insertStations(fresh.map { StationEntity.from(src.sourceId, it) })
         val today = now().toLocalDate()
         timetable(today, forceRefresh = true)
         timetable(today.plusDays(1), forceRefresh = true)
         dao.deleteTripsBefore(today.minusDays(1).toString())
         dao.deleteMetaBefore(today.minusDays(1).toString())
-        plannerLock.withLock { planner = null; plannerCache = null }
-        tripsCache = null
+        onSourceChanged()
     }
 
     suspend fun onSourceChanged() {
-        plannerLock.withLock { planner = null; plannerCache = null }
+        plannerLock.withLock {
+            planner = null
+            plannerKey = null
+            searchCache.clear()
+        }
         tripsCache = null
         fareMemo.clear()
         liveLock.withLock { liveCache = null }
@@ -232,14 +282,37 @@ class TraRepository(context: Context) {
     // ---- 搜尋歷史 / 常用路線 ----
     fun history(): Flow<List<HistoryEntity>> = historyDao.observeAll()
 
+    /** 第一次啟動時預設釘選 新竹 → 花壇。 */
+    suspend fun seedDefaults() {
+        if (settings.seeded()) return
+        if (historyDao.find(DEFAULT_ORIGIN, DEFAULT_DEST) == null) {
+            historyDao.upsert(
+                HistoryEntity(
+                    originId = DEFAULT_ORIGIN, originName = "新竹", destId = DEFAULT_DEST, destName = "花壇",
+                    pinned = true, lastUsed = System.currentTimeMillis(), useCount = 0,
+                ),
+            )
+        }
+        settings.markSeeded()
+    }
+
     suspend fun recordSearch(o: Station, d: Station) =
         historyDao.record(o.id, o.name, d.id, d.name, System.currentTimeMillis(), HISTORY_KEEP)
 
     suspend fun setPinned(id: Long, pinned: Boolean) = historyDao.setPinned(id, pinned)
 
+    suspend fun pinRoute(o: Station, d: Station, pinned: Boolean) {
+        val h = historyDao.find(o.id, d.id)
+        if (h == null) {
+            historyDao.upsert(HistoryEntity(originId = o.id, originName = o.name, destId = d.id, destName = d.name, pinned = pinned, lastUsed = System.currentTimeMillis()))
+        } else {
+            historyDao.setPinned(h.id, pinned)
+        }
+    }
+
     suspend fun deleteHistory(id: Long) = historyDao.delete(id)
 
-    suspend fun pinnedRoutes(): List<HistoryEntity> = historyDao.pinned()
+    suspend fun clearUnpinnedHistory() = historyDao.trimUnpinned(0)
 
     suspend fun widgetRoutes(): List<HistoryEntity> = historyDao.pinned().ifEmpty { historyDao.top(1) }
 
@@ -247,7 +320,7 @@ class TraRepository(context: Context) {
     suspend fun upcoming(originId: String, destId: String, count: Int, live: LiveSnapshot? = null): List<JourneyOption> {
         val n = now()
         val nowMin = n.hour * 60 + n.minute
-        val res = search(originId, destId, n.toLocalDate(), maxOf(0, nowMin - 40), withFares = false)
+        val res = search(originId, destId, n.toLocalDate(), withFares = false)
         val trains = live?.trains ?: emptyMap()
         return res.options.filter { o ->
             val first = o.journey.legs.first()

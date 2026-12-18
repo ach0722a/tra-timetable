@@ -10,12 +10,13 @@ import org.junit.Test
 class TdxMapperTest {
     @Test fun parsesStations() {
         val body = """{"UpdateTime":"x","Stations":[
-            {"StationUID":"TRA-1000","StationID":"1000","StationName":{"Zh_tw":"臺北","En":"Taipei"},"StationPosition":{"PositionLon":121.5}},
+            {"StationUID":"TRA-1000","StationID":"1000","StationName":{"Zh_tw":"臺北","En":"Taipei"},"StationPosition":{"PositionLon":121.5,"PositionLat":25.04775}},
             {"StationID":"","StationName":{"Zh_tw":"?"}}]}"""
         val s = TdxMapper.stations(body)
         assertEquals(1, s.size)
         assertEquals("臺北", s[0].name)
         assertEquals("Taipei", s[0].nameEn)
+        assertEquals(25.04775, s[0].lat ?: 0.0, 1e-9)
     }
 
     @Test fun parsesDailyTimetableSortedAndAcrossMidnight() {

@@ -89,9 +89,9 @@ class RouteWidget : GlanceAppWidget() {
     }
 
     companion object {
-        private val bg = Color(0xFF0E2A2B)
-        private val fg = Color(0xFFE9F3F1)
-        private val sub = Color(0xFF9FC1BC)
+        private val bg = Color(0xFF1B2242)
+        private val fg = Color(0xFFF1F2FA)
+        private val sub = Color(0xFFB4BCE6)
         private val accent = Color(0xFFFFB547)
         private val ok = Color(0xFF7FD8A6)
         private val late = Color(0xFFFF8A7A)

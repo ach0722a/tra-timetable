@@ -1,9 +1,23 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
     id("com.google.devtools.ksp")
+}
+
+// 金鑰來源：local.properties（已在 .gitignore；由 scripts/tdx-local-properties.ps1 從 Windows 認證管理員寫入）。
+// 用 -Ptdx.embed=false 建置可產生不含任何金鑰的 APK（例如要上傳到雲端時）。
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+val embedKeys = (project.findProperty("tdx.embed") as String?)?.toBoolean() ?: true
+fun secretField(name: String): String {
+    val v = if (embedKeys) localProps.getProperty(name, "").trim() else ""
+    return "\"" + v.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 }
 
 android {
@@ -15,7 +29,10 @@ android {
         minSdk = 28
         targetSdk = 36
         versionCode = 1
-        versionName = "0.1.0"
+        versionName = "0.2.0"
+
+        buildConfigField("String", "TDX_CLIENT_ID", secretField("TDX_CLIENT_ID"))
+        buildConfigField("String", "TDX_CLIENT_SECRET", secretField("TDX_CLIENT_SECRET"))
     }
 
     buildTypes {
@@ -76,4 +93,5 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 }

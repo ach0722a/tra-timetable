@@ -5,6 +5,8 @@ data class Station(
     val id: String,
     val name: String,
     val nameEn: String = "",
+    val lat: Double? = null,
+    val lon: Double? = null,
 )
 
 /** 票價計算用的車種等級。 */
