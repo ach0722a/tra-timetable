@@ -7,16 +7,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.glance.ColorFilter
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.Image
 import androidx.glance.ImageProvider
+import androidx.glance.LocalSize
 import androidx.glance.action.ActionParameters
-import androidx.glance.action.clickable
 import androidx.glance.action.actionStartActivity
+import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.action.actionStartActivity
@@ -24,7 +27,9 @@ import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.updateAll
 import androidx.glance.background
+import androidx.glance.color.ColorProvider
 import androidx.glance.layout.Alignment
+import androidx.glance.layout.Box
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
@@ -37,7 +42,7 @@ import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
-import androidx.glance.unit.ColorProvider
+import androidx.glance.unit.ColorProvider as FixedColorProvider
 import dev.railpal.R
 import dev.railpal.RailPalApp
 import dev.railpal.data.DataSourceException
@@ -59,6 +64,8 @@ data class WidgetRow(
     val delay: Int?,
     val transfer: Boolean,
     val isFavoriteTrain: Boolean = false,
+    val trainType: String = WidgetThemeColors.trainTypeLabel(train.substringBefore(" ")),
+    val trainNo: String = train.substringAfter(" ", ""),
 )
 
 data class WidgetRoute(
@@ -79,7 +86,28 @@ data class WidgetState(
     val error: String?,
 )
 
+private object GlancePalette {
+    val container = ColorProvider(day = WidgetThemeColors.containerDay, night = WidgetThemeColors.containerNight)
+    val card = ColorProvider(day = WidgetThemeColors.cardDay, night = WidgetThemeColors.cardNight)
+    val heroCard = ColorProvider(day = WidgetThemeColors.heroCardDay, night = WidgetThemeColors.heroCardNight)
+    val accent = ColorProvider(day = WidgetThemeColors.accentDay, night = WidgetThemeColors.accentNight)
+    val textPrimary = ColorProvider(day = WidgetThemeColors.textPrimaryDay, night = WidgetThemeColors.textPrimaryNight)
+    val textSecondary = ColorProvider(day = WidgetThemeColors.textSecondaryDay, night = WidgetThemeColors.textSecondaryNight)
+    val tagBg = ColorProvider(day = WidgetThemeColors.tagBgDay, night = WidgetThemeColors.tagBgNight)
+    val refreshBg = ColorProvider(day = WidgetThemeColors.refreshBgDay, night = WidgetThemeColors.refreshBgNight)
+    val transferBg = ColorProvider(day = WidgetThemeColors.transferBgDay, night = WidgetThemeColors.transferBgNight)
+    val transferText = ColorProvider(day = WidgetThemeColors.transferTextDay, night = WidgetThemeColors.transferTextNight)
+    val star = ColorProvider(day = WidgetThemeColors.starDay, night = WidgetThemeColors.starNight)
+    val onTimeBg = ColorProvider(day = WidgetThemeColors.onTimeBgDay, night = WidgetThemeColors.onTimeBgNight)
+    val onTimeText = ColorProvider(day = WidgetThemeColors.onTimeTextDay, night = WidgetThemeColors.onTimeTextNight)
+    val lateBg = ColorProvider(day = WidgetThemeColors.lateBgDay, night = WidgetThemeColors.lateBgNight)
+    val lateText = ColorProvider(day = WidgetThemeColors.lateTextDay, night = WidgetThemeColors.lateTextNight)
+    val white = FixedColorProvider(Color.White)
+}
+
 class RouteWidget : GlanceAppWidget() {
+
+    override val sizeMode: SizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val localOnly = localOnlyRefresh
@@ -94,30 +122,22 @@ class RouteWidget : GlanceAppWidget() {
         val dayType = repo.dayType(now.toLocalDate())
         repo.settings.setLastWidgetDayState("${now.toLocalDate()}:${dayType.name}")
         val live = if (allowLiveFetch) repo.live() else repo.cachedLive()
-        return buildState(repo, dayType, live, "%02d:%02d 更新".format(now.hour, now.minute))
+        return buildState(repo, dayType, live, "%02d:%02d".format(now.hour, now.minute))
     }
 
     companion object {
-        // 與 App 相同的淺色青綠配色（文字色在白底對比度皆 ≥ 4.5:1）
-        private val bg = Color(0xFFF7F9FA)
-        private val fg = Color(0xFF1F2933)
-        private val sub = Color(0xFF5B6670)
-        private val accent = Color(0xFF0B7285)
-        private val ok = Color(0xFF1A7A4A)
-        private val late = Color(0xFFC62828)
-
         /** 為 true 時，下一次 provideGlance 只用本機時刻表與快取即時資料（0 TDX API 呼叫）。 */
         @Volatile
         private var localOnlyRefresh: Boolean = false
 
-        fun shortType(t: String) = t.substringBefore("(")
+        fun shortType(t: String) = WidgetThemeColors.trainTypeLabel(t)
 
         /** 建立指定日期類型的 Widget 畫面狀態（純本機或使用傳入的 live，供 Widget 與設定頁預覽共用）。 */
         suspend fun buildState(
             repo: TraRepository,
             dayType: DayType,
             live: LiveSnapshot? = repo.cachedLive(),
-            updated: String = TraRepository.now().let { "%02d:%02d 更新".format(it.hour, it.minute) },
+            updated: String = TraRepository.now().let { "%02d:%02d".format(it.hour, it.minute) },
         ): WidgetState = try {
             val selected = repo.selectedWidgetRoutes(dayType).take(2)
             val mock = repo.isMock()
@@ -125,7 +145,7 @@ class RouteWidget : GlanceAppWidget() {
                 dayTypeLabel = dayType.label,
                 routes = selected.map { sel ->
                     val r = sel.route
-                    val up = repo.upcoming(r.originId, r.destId, 3, live, prioritizeFavorites = true)
+                    val up = repo.upcoming(r.originId, r.destId, 4, live, prioritizeFavorites = true)
                     WidgetRoute(
                         originId = r.originId,
                         destId = r.destId,
@@ -133,13 +153,16 @@ class RouteWidget : GlanceAppWidget() {
                         reason = sel.reason,
                         rows = up.options.map { o ->
                             val first = o.journey.legs.first()
+                            val shortType = WidgetThemeColors.trainTypeLabel(first.trip.typeName)
                             WidgetRow(
                                 dep = TimeParser.format(o.journey.departure),
                                 arr = TimeParser.format(o.journey.arrival),
-                                train = "${shortType(first.trip.typeName)} ${first.trip.trainNo}",
+                                train = "$shortType ${first.trip.trainNo}",
                                 delay = live?.trains?.get(first.trip.trainNo)?.delayMinutes,
                                 transfer = !o.journey.isDirect,
                                 isFavoriteTrain = o.journey.isDirect && first.trip.trainNo in up.favoriteTrainNos,
+                                trainType = shortType,
+                                trainNo = first.trip.trainNo,
                             )
                         },
                         emptyText = PinnedSummary(r, up).emptyText,
@@ -184,89 +207,586 @@ class RouteWidget : GlanceAppWidget() {
 
     @Composable
     private fun Content(s: WidgetState) {
+        val spec = WidgetLayoutSpec.from(LocalSize.current)
         Column(
-            modifier = GlanceModifier.fillMaxSize().background(bg).cornerRadius(20.dp).padding(12.dp),
+            modifier = GlanceModifier
+                .fillMaxSize()
+                .background(GlancePalette.container)
+                .cornerRadius(22.dp)
+                .padding(spec.outerPaddingDp.dp),
         ) {
-            Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "下一班 · ${s.dayTypeLabel}" + if (s.mock) "（示範）" else "",
-                    style = TextStyle(color = ColorProvider(accent), fontSize = 13.sp, fontWeight = FontWeight.Bold),
-                    modifier = GlanceModifier.defaultWeight().clickable(actionStartActivity<MainActivity>()),
-                )
-                Text(s.updated, style = TextStyle(color = ColorProvider(sub), fontSize = 11.sp))
-                Spacer(GlanceModifier.width(8.dp))
-                Image(
-                    provider = ImageProvider(R.drawable.ic_widget_refresh),
-                    contentDescription = "重新整理",
-                    modifier = GlanceModifier.size(22.dp).clickable(actionRunCallback<RefreshAction>()),
-                )
-            }
-            Spacer(GlanceModifier.height(6.dp))
             if (s.routes.isEmpty()) {
-                Text(
-                    s.error ?: "在 App 裡把路線加入我的最愛，這裡就會顯示接下來的班次。",
-                    style = TextStyle(color = ColorProvider(fg), fontSize = 13.sp),
-                    modifier = GlanceModifier.clickable(actionStartActivity<MainActivity>()),
-                )
+                EmptyStateContent(s, spec)
+            } else {
+                val (routeCount, maxRows) = spec.routeSlice(s.routes.size)
+                val visibleRoutes = s.routes.take(routeCount)
+                visibleRoutes.forEachIndexed { idx, route ->
+                    val topGap = if (idx == 0) 0.dp else 10.dp
+                    RouteSection(
+                        route = route,
+                        state = s,
+                        spec = spec,
+                        maxRows = maxRows,
+                        isPrimaryRoute = idx == 0,
+                        modifier = GlanceModifier.fillMaxWidth().padding(top = topGap),
+                    )
+                }
             }
-            s.routes.forEach { r -> RouteBlock(r) }
         }
     }
 
     @Composable
-    private fun RouteBlock(r: WidgetRoute) {
-        val open = actionStartActivity(
-            Intent().setClassName("dev.railpal", MainActivity::class.java.name)
-                .putExtra(MainActivity.EXTRA_ORIGIN, r.originId)
-                .putExtra(MainActivity.EXTRA_DEST, r.destId),
-        )
-        Column(modifier = GlanceModifier.fillMaxWidth().padding(vertical = 4.dp).clickable(open)) {
-            Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    private fun EmptyStateContent(s: WidgetState, spec: WidgetLayoutSpec) {
+        val openHome = actionStartActivity<MainActivity>()
+        Row(
+            modifier = GlanceModifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "台鐵時刻表",
+                style = TextStyle(
+                    color = GlancePalette.textPrimary,
+                    fontSize = spec.routeTitleSp.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+                maxLines = 1,
+                modifier = GlanceModifier.defaultWeight().clickable(openHome),
+            )
+            RefreshCircleButton(compact = !spec.isWide)
+        }
+        Box(
+            modifier = GlanceModifier
+                .fillMaxSize()
+                .padding(top = 8.dp),
+        ) {
+            Column(
+                modifier = GlanceModifier
+                    .fillMaxSize()
+                    .background(GlancePalette.card)
+                    .cornerRadius(16.dp)
+                    .padding(14.dp)
+                    .clickable(openHome),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
-                    r.title,
-                    style = TextStyle(color = ColorProvider(fg), fontSize = 14.sp, fontWeight = FontWeight.Bold),
-                    modifier = GlanceModifier.defaultWeight(),
+                    text = s.error ?: "尚未設定最愛路線",
+                    style = TextStyle(
+                        color = GlancePalette.textPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    maxLines = 2,
                 )
-                if (r.reason.isNotBlank()) {
+                Text(
+                    text = "打開 App 加入最愛路線，即時顯示下一班車與誤點。",
+                    style = TextStyle(
+                        color = GlancePalette.textSecondary,
+                        fontSize = 12.sp,
+                    ),
+                    maxLines = 2,
+                    modifier = GlanceModifier.padding(top = 4.dp),
+                )
+                Box(
+                    modifier = GlanceModifier
+                        .padding(top = 10.dp)
+                        .background(GlancePalette.tagBg)
+                        .cornerRadius(999.dp)
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                ) {
                     Text(
-                        r.reason,
-                        style = TextStyle(color = ColorProvider(accent), fontSize = 11.sp),
-                    )
-                }
-            }
-            if (r.rows.isEmpty()) {
-                Text(r.emptyText, style = TextStyle(color = ColorProvider(sub), fontSize = 12.sp))
-            }
-            r.rows.forEach { row ->
-                Row(modifier = GlanceModifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "${row.dep}→${row.arr}",
-                        style = TextStyle(color = ColorProvider(fg), fontSize = 14.sp, fontWeight = FontWeight.Medium),
-                    )
-                    Spacer(GlanceModifier.width(6.dp))
-                    Text(
-                        (if (row.isFavoriteTrain) "★ " else "") + row.train + if (row.transfer) " 轉" else "",
+                        text = "前往設定",
                         style = TextStyle(
-                            color = ColorProvider(if (row.isFavoriteTrain) accent else sub),
-                            fontSize = 12.sp,
-                            fontWeight = if (row.isFavoriteTrain) FontWeight.Bold else FontWeight.Normal,
-                        ),
-                        modifier = GlanceModifier.defaultWeight(),
-                    )
-                    val d = row.delay
-                    Text(
-                        when {
-                            d == null || d <= 0 -> "準點"
-                            else -> "晚${d}分"
-                        },
-                        style = TextStyle(
-                            color = ColorProvider(if (d != null && d > 0) late else ok),
+                            color = GlancePalette.accent,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                         ),
+                        maxLines = 1,
                     )
                 }
             }
+        }
+    }
+
+    @Composable
+    private fun RouteSection(
+        route: WidgetRoute,
+        state: WidgetState,
+        spec: WidgetLayoutSpec,
+        maxRows: Int,
+        isPrimaryRoute: Boolean,
+        modifier: GlanceModifier,
+    ) {
+        val openRoute = actionStartActivity(
+            Intent().setClassName("dev.railpal", MainActivity::class.java.name)
+                .putExtra(MainActivity.EXTRA_ORIGIN, route.originId)
+                .putExtra(MainActivity.EXTRA_DEST, route.destId),
+        )
+        val badgeLabel = buildString {
+            append(route.reason.ifBlank { state.dayTypeLabel })
+            if (state.mock && isPrimaryRoute) append(" · 示範")
+        }
+
+        Column(modifier = modifier) {
+            // 標頭第 1 列：大字路線名（寬版同列顯示標籤、時間與重整鈕；窄版右側放重整鈕）
+            Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = route.title,
+                    style = TextStyle(
+                        color = GlancePalette.textPrimary,
+                        fontSize = (if (isPrimaryRoute) spec.routeTitleSp else spec.routeTitleSp - 2).sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    maxLines = 1,
+                    modifier = GlanceModifier.defaultWeight().clickable(openRoute),
+                )
+                if (spec.inlineHeaderMeta) {
+                    Box(modifier = GlanceModifier.padding(start = 6.dp).clickable(openRoute)) {
+                        DayTagPill(badgeLabel)
+                    }
+                    if (isPrimaryRoute) {
+                        Text(
+                            text = state.updated,
+                            style = TextStyle(
+                                color = GlancePalette.textSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            maxLines = 1,
+                            modifier = GlanceModifier.padding(start = 8.dp, end = 6.dp),
+                        )
+                        RefreshCircleButton(compact = false)
+                    }
+                } else if (isPrimaryRoute) {
+                    Box(modifier = GlanceModifier.padding(start = 6.dp)) {
+                        RefreshCircleButton(compact = true)
+                    }
+                }
+            }
+
+            // 窄版標頭第 2 列：放假狀態膠囊 + 極簡更新時間戳
+            if (!spec.inlineHeaderMeta && spec.showHeaderMetaRow) {
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth().padding(top = 3.dp).clickable(openRoute),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    DayTagPill(badgeLabel)
+                    Spacer(GlanceModifier.defaultWeight())
+                    Text(
+                        text = state.updated,
+                        style = TextStyle(
+                            color = GlancePalette.textSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            // 班次卡片清單
+            val rows = route.rows.take(maxRows)
+            if (rows.isEmpty()) {
+                Box(
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                        .background(GlancePalette.card)
+                        .cornerRadius(16.dp)
+                        .padding(horizontal = 12.dp, vertical = 14.dp)
+                        .clickable(openRoute),
+                ) {
+                    Text(
+                        text = route.emptyText,
+                        style = TextStyle(
+                            color = GlancePalette.textSecondary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        maxLines = 2,
+                    )
+                }
+            } else {
+                rows.forEachIndexed { rowIdx, row ->
+                    val topPad = if (rowIdx == 0) (if (spec.isWide) 8.dp else 7.dp) else spec.cardSpacingDp.dp
+                    val isHero = rowIdx == 0 && isPrimaryRoute
+                    Box(modifier = GlanceModifier.fillMaxWidth().padding(top = topPad)) {
+                        if (isHero) {
+                            HeroTrainCard(row, spec, openRoute)
+                        } else {
+                            SecondaryTrainCard(row, spec, openRoute)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun HeroTrainCard(
+        row: WidgetRow,
+        spec: WidgetLayoutSpec,
+        openRoute: androidx.glance.action.Action,
+    ) {
+        Column(
+            modifier = GlanceModifier
+                .fillMaxWidth()
+                .background(GlancePalette.heroCard)
+                .cornerRadius(16.dp)
+                .padding(horizontal = 11.dp, vertical = spec.heroVerticalPaddingDp.dp)
+                .clickable(openRoute),
+        ) {
+            if (spec.inlineHeroArrival) {
+                // 寬版主角卡：第 1 列「超大發車 → 抵達 ＋ 狀態膠囊」，第 2 列「★ 車種膠囊 車次 轉乘」
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = GlanceModifier.defaultWeight(),
+                        verticalAlignment = Alignment.Bottom,
+                    ) {
+                        Text(
+                            text = row.dep,
+                            style = TextStyle(
+                                color = GlancePalette.textPrimary,
+                                fontSize = spec.heroDepSp.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = " → ${row.arr}",
+                            style = TextStyle(
+                                color = GlancePalette.textSecondary,
+                                fontSize = spec.heroArrSp.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            maxLines = 1,
+                            modifier = GlanceModifier.padding(bottom = 2.dp),
+                        )
+                    }
+                    StatusPill(row.delay, spec.statusSp)
+                }
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth().padding(top = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TrainIdentityGroup(row, spec.typeBadgeSp, spec.trainNoSp, showFullTransfer = true)
+                }
+            } else {
+                // 窄版 2×3 / 2×2 主角卡：3 行超清晰留白，大字絕不擠壓折行
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = row.dep,
+                        style = TextStyle(
+                            color = GlancePalette.textPrimary,
+                            fontSize = spec.heroDepSp.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        maxLines = 1,
+                        modifier = GlanceModifier.defaultWeight(),
+                    )
+                    StatusPill(row.delay, spec.statusSp)
+                }
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth().padding(top = 1.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "→ ${row.arr}",
+                        style = TextStyle(
+                            color = GlancePalette.textSecondary,
+                            fontSize = spec.heroArrSp.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        maxLines = 1,
+                        modifier = GlanceModifier.defaultWeight(),
+                    )
+                    if (row.transfer) {
+                        TransferPill("轉乘")
+                    }
+                }
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth().padding(top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TrainIdentityGroup(row, spec.typeBadgeSp, spec.trainNoSp, showFullTransfer = false)
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun SecondaryTrainCard(
+        row: WidgetRow,
+        spec: WidgetLayoutSpec,
+        openRoute: androidx.glance.action.Action,
+    ) {
+        val bg = if (row.isFavoriteTrain) GlancePalette.heroCard else GlancePalette.card
+        if (spec.singleLineSecondary) {
+            // 寬版單行卡：發車 → 抵達 ｜ 車種膠囊 車次 ｜ 狀態膠囊（僅 3 個頂層子節點，符合 Glance 上限）
+            Row(
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .background(bg)
+                    .cornerRadius(14.dp)
+                    .padding(horizontal = 11.dp, vertical = 8.dp)
+                    .clickable(openRoute),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        text = row.dep,
+                        style = TextStyle(
+                            color = GlancePalette.textPrimary,
+                            fontSize = spec.secondaryDepSp.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = "→${row.arr}",
+                        style = TextStyle(
+                            color = GlancePalette.textSecondary,
+                            fontSize = spec.secondaryArrSp.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        maxLines = 1,
+                        modifier = GlanceModifier.padding(start = 3.dp, bottom = 1.dp),
+                    )
+                }
+                Row(
+                    modifier = GlanceModifier.defaultWeight().padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TrainIdentityGroup(row, spec.typeBadgeSp, 13, showFullTransfer = false, compactTransfer = true)
+                }
+                StatusPill(row.delay, spec.statusSp)
+            }
+        } else {
+            // 窄版 2×3（或 3 格寬）雙行卡：第 1 列大字發車 (+轉乘小標) + 狀態膠囊；第 2 列車種膠囊 + 車次 + 抵達時間
+            Column(
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .background(bg)
+                    .cornerRadius(14.dp)
+                    .padding(horizontal = 10.dp, vertical = spec.secondaryVerticalPaddingDp.dp)
+                    .clickable(openRoute),
+            ) {
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = GlanceModifier.defaultWeight(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = row.dep,
+                            style = TextStyle(
+                                color = GlancePalette.textPrimary,
+                                fontSize = spec.secondaryDepSp.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            maxLines = 1,
+                        )
+                        if (spec.isWide) {
+                            Text(
+                                text = " → ${row.arr}",
+                                style = TextStyle(
+                                    color = GlancePalette.textSecondary,
+                                    fontSize = spec.secondaryArrSp.sp,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                maxLines = 1,
+                                modifier = GlanceModifier.padding(top = 2.dp),
+                            )
+                        } else if (row.transfer) {
+                            Box(modifier = GlanceModifier.padding(start = 5.dp)) {
+                                TransferPill("轉")
+                            }
+                        }
+                    }
+                    StatusPill(row.delay, spec.statusSp)
+                }
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth().padding(top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = GlanceModifier.defaultWeight(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TrainIdentityGroup(
+                            row = row,
+                            badgeSp = (spec.typeBadgeSp - 1).coerceAtLeast(10),
+                            trainNoSp = 13,
+                            showFullTransfer = spec.isWide,
+                            compactTransfer = false,
+                        )
+                    }
+                    if (!spec.isWide) {
+                        Text(
+                            text = "→${row.arr}",
+                            style = TextStyle(
+                                color = GlancePalette.textSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun TrainIdentityGroup(
+        row: WidgetRow,
+        badgeSp: Int,
+        trainNoSp: Int,
+        showFullTransfer: Boolean,
+        compactTransfer: Boolean = false,
+    ) {
+        if (row.isFavoriteTrain) {
+            Text(
+                text = "★",
+                style = TextStyle(
+                    color = GlancePalette.star,
+                    fontSize = trainNoSp.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+                maxLines = 1,
+                modifier = GlanceModifier.padding(end = 3.dp),
+            )
+        }
+        TrainTypePill(row.trainType, badgeSp)
+        if (row.trainNo.isNotBlank()) {
+            Text(
+                text = row.trainNo,
+                style = TextStyle(
+                    color = GlancePalette.textPrimary,
+                    fontSize = trainNoSp.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+                maxLines = 1,
+                modifier = GlanceModifier.padding(start = 5.dp),
+            )
+        }
+        if (row.transfer && (showFullTransfer || compactTransfer)) {
+            Box(modifier = GlanceModifier.padding(start = 4.dp)) {
+                TransferPill(if (showFullTransfer) "轉乘" else "轉")
+            }
+        }
+    }
+
+    @Composable
+    private fun DayTagPill(text: String) {
+        Box(
+            modifier = GlanceModifier
+                .background(GlancePalette.tagBg)
+                .cornerRadius(999.dp)
+                .padding(horizontal = 8.dp, vertical = 2.dp),
+        ) {
+            Text(
+                text = text,
+                style = TextStyle(
+                    color = GlancePalette.accent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+                maxLines = 1,
+            )
+        }
+    }
+
+    @Composable
+    private fun TrainTypePill(trainType: String, fontSp: Int) {
+        val bg = FixedColorProvider(WidgetThemeColors.trainTypeColor(trainType))
+        Box(
+            modifier = GlanceModifier
+                .background(bg)
+                .cornerRadius(6.dp)
+                .padding(horizontal = 6.dp, vertical = 1.dp),
+        ) {
+            Text(
+                text = trainType,
+                style = TextStyle(
+                    color = GlancePalette.white,
+                    fontSize = fontSp.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+                maxLines = 1,
+            )
+        }
+    }
+
+    @Composable
+    private fun TransferPill(label: String) {
+        Box(
+            modifier = GlanceModifier
+                .background(GlancePalette.transferBg)
+                .cornerRadius(6.dp)
+                .padding(horizontal = 5.dp, vertical = 1.dp),
+        ) {
+            Text(
+                text = label,
+                style = TextStyle(
+                    color = GlancePalette.transferText,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+                maxLines = 1,
+            )
+        }
+    }
+
+    @Composable
+    private fun StatusPill(delay: Int?, fontSp: Int) {
+        val isLate = delay != null && delay > 0
+        Box(
+            modifier = GlanceModifier
+                .background(if (isLate) GlancePalette.lateBg else GlancePalette.onTimeBg)
+                .cornerRadius(999.dp)
+                .padding(horizontal = 8.dp, vertical = 3.dp),
+        ) {
+            Text(
+                text = WidgetThemeColors.statusText(delay),
+                style = TextStyle(
+                    color = if (isLate) GlancePalette.lateText else GlancePalette.onTimeText,
+                    fontSize = fontSp.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+                maxLines = 1,
+            )
+        }
+    }
+
+    @Composable
+    private fun RefreshCircleButton(compact: Boolean) {
+        val btnSize = if (compact) 26.dp else 28.dp
+        val iconSize = if (compact) 15.dp else 16.dp
+        Box(
+            modifier = GlanceModifier
+                .size(btnSize)
+                .background(GlancePalette.refreshBg)
+                .cornerRadius(14.dp)
+                .clickable(actionRunCallback<RefreshAction>()),
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                provider = ImageProvider(R.drawable.ic_widget_refresh),
+                contentDescription = "重新整理",
+                colorFilter = ColorFilter.tint(GlancePalette.accent),
+                modifier = GlanceModifier.size(iconSize),
+            )
         }
     }
 }

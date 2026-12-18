@@ -1,3 +1,20 @@
 <resources>
     <color name="bg">#121318</color>
+
+    <!-- 現代桌面 Widget 預覽用深色色票 -->
+    <color name="widget_bg">#131B20</color>
+    <color name="widget_card">#1C272E</color>
+    <color name="widget_hero_card">#16333A</color>
+    <color name="widget_accent">#4FD1E5</color>
+    <color name="widget_text_primary">#F3F6F8</color>
+    <color name="widget_text_secondary">#9AA8B2</color>
+    <color name="widget_tag_bg">#183840</color>
+    <color name="widget_refresh_bg">#22313A</color>
+    <color name="widget_ontime_bg">#153B2B</color>
+    <color name="widget_ontime_text">#5EE2A0</color>
+    <color name="widget_late_bg">#441C1E</color>
+    <color name="widget_late_text">#FF8A8A</color>
+    <color name="widget_star">#FBBF24</color>
+    <color name="widget_train_local">#1D6FD6</color>
+    <color name="widget_train_express">#C62828</color>
 </resources>

@@ -1,4 +1,21 @@
 <resources>
     <color name="bg">#F8F8FC</color>
     <color name="icon_bg">#34479E</color>
+
+    <!-- 現代桌面 Widget 預覽用淺色色票 -->
+    <color name="widget_bg">#F2F7F8</color>
+    <color name="widget_card">#FFFFFF</color>
+    <color name="widget_hero_card">#E6F6F8</color>
+    <color name="widget_accent">#0E8A9E</color>
+    <color name="widget_text_primary">#111827</color>
+    <color name="widget_text_secondary">#52606D</color>
+    <color name="widget_tag_bg">#DDF1F4</color>
+    <color name="widget_refresh_bg">#E2EEF0</color>
+    <color name="widget_ontime_bg">#DFF5EA</color>
+    <color name="widget_ontime_text">#127A48</color>
+    <color name="widget_late_bg">#FCE4E4</color>
+    <color name="widget_late_text">#C62828</color>
+    <color name="widget_star">#D97706</color>
+    <color name="widget_train_local">#1D6FD6</color>
+    <color name="widget_train_express">#C62828</color>
 </resources>

@@ -1,20 +1,26 @@
 package dev.railpal.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -40,16 +46,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.railpal.data.ThemeMode
 import dev.railpal.data.TraRepository
 import dev.railpal.domain.DayType
+import dev.railpal.widget.WidgetLayoutSpec
+import dev.railpal.widget.WidgetRoute
+import dev.railpal.widget.WidgetRow
 import dev.railpal.widget.WidgetState
+import dev.railpal.widget.WidgetThemeColors
 import java.time.Instant
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -67,6 +79,7 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modif
     var secret by remember { mutableStateOf("") }
     var pickingWorkday by remember { mutableStateOf(false) }
     var previewDayType by remember(state.todayDayType) { mutableStateOf(state.todayDayType) }
+    var previewWide by remember { mutableStateOf(false) }
     var widgetPreview by remember { mutableStateOf<WidgetState?>(null) }
 
     LaunchedEffect(previewDayType, settings, favorites, favTrains, routeUsage, state.pinned) {
@@ -141,7 +154,7 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modif
                         }) { Text("加到主畫面") }
                     }
                     HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                    Text("Widget 預覽（切換模擬日期類型）", style = MaterialTheme.typography.titleSmall)
+                    Text("Widget 預覽（支援自由調整大小）", style = MaterialTheme.typography.titleSmall)
                     Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -159,7 +172,34 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modif
                             )
                         }
                     }
-                    widgetPreview?.let { WidgetPreviewCard(it) }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilterChip(
+                            selected = !previewWide,
+                            onClick = { previewWide = false },
+                            label = { Text("2×3 精巧") },
+                        )
+                        FilterChip(
+                            selected = previewWide,
+                            onClick = { previewWide = true },
+                            label = { Text("4×3 寬版") },
+                        )
+                    }
+                    val previewDark = useDarkTheme(settings.theme, isSystemInDarkTheme())
+                    widgetPreview?.let {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            WidgetPreviewCard(
+                                s = it,
+                                wide = previewWide,
+                                dark = previewDark,
+                            )
+                        }
+                    }
                 }
             }
             ElevatedCard {
@@ -271,61 +311,455 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modif
 }
 
 @Composable
-private fun WidgetPreviewCard(s: WidgetState) {
+private fun WidgetPreviewCard(s: WidgetState, wide: Boolean, dark: Boolean) {
+    val spec = remember(wide) {
+        if (wide) WidgetLayoutSpec.from(310f, 225f) else WidgetLayoutSpec.from(175f, 270f)
+    }
+    val containerColor = if (dark) WidgetThemeColors.containerNight else WidgetThemeColors.containerDay
+    val cardColor = if (dark) WidgetThemeColors.cardNight else WidgetThemeColors.cardDay
+    val heroCardColor = if (dark) WidgetThemeColors.heroCardNight else WidgetThemeColors.heroCardDay
+    val accentColor = if (dark) WidgetThemeColors.accentNight else WidgetThemeColors.accentDay
+    val textPrimary = if (dark) WidgetThemeColors.textPrimaryNight else WidgetThemeColors.textPrimaryDay
+    val textSecondary = if (dark) WidgetThemeColors.textSecondaryNight else WidgetThemeColors.textSecondaryDay
+    val tagBg = if (dark) WidgetThemeColors.tagBgNight else WidgetThemeColors.tagBgDay
+    val refreshBg = if (dark) WidgetThemeColors.refreshBgNight else WidgetThemeColors.refreshBgDay
+    val transferBg = if (dark) WidgetThemeColors.transferBgNight else WidgetThemeColors.transferBgDay
+    val transferText = if (dark) WidgetThemeColors.transferTextNight else WidgetThemeColors.transferTextDay
+    val starColor = if (dark) WidgetThemeColors.starNight else WidgetThemeColors.starDay
+    val onTimeBg = if (dark) WidgetThemeColors.onTimeBgNight else WidgetThemeColors.onTimeBgDay
+    val onTimeText = if (dark) WidgetThemeColors.onTimeTextNight else WidgetThemeColors.onTimeTextDay
+    val lateBg = if (dark) WidgetThemeColors.lateBgNight else WidgetThemeColors.lateBgDay
+    val lateText = if (dark) WidgetThemeColors.lateTextNight else WidgetThemeColors.lateTextDay
+
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = Color(0xFFF7F9FA),
-        shadowElevation = 2.dp,
+        shape = RoundedCornerShape(22.dp),
+        color = containerColor,
+        shadowElevation = 3.dp,
+        modifier = if (wide) Modifier.fillMaxWidth() else Modifier.width(214.dp),
+    ) {
+        Column(Modifier.padding(spec.outerPaddingDp.dp)) {
+            if (s.routes.isEmpty()) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "台鐵時刻表",
+                        color = textPrimary,
+                        fontSize = spec.routeTitleSp.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    PreviewRefreshCircle(refreshBg, accentColor, compact = !wide)
+                }
+                Spacer(Modifier.height(8.dp))
+                Surface(shape = RoundedCornerShape(16.dp), color = cardColor, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(s.error ?: "尚未設定最愛路線", color = textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text("加入最愛路線後，即可在桌面即時查看下一班車與誤點。", color = textSecondary, fontSize = 12.sp)
+                    }
+                }
+            } else {
+                val (routeCount, maxRows) = spec.routeSlice(s.routes.size)
+                s.routes.take(routeCount).forEachIndexed { idx, route ->
+                    if (idx > 0) Spacer(Modifier.height(10.dp))
+                    PreviewRouteSection(
+                        route = route,
+                        state = s,
+                        spec = spec,
+                        maxRows = maxRows,
+                        isPrimaryRoute = idx == 0,
+                        cardColor = cardColor,
+                        heroCardColor = heroCardColor,
+                        accentColor = accentColor,
+                        textPrimary = textPrimary,
+                        textSecondary = textSecondary,
+                        tagBg = tagBg,
+                        refreshBg = refreshBg,
+                        transferBg = transferBg,
+                        transferText = transferText,
+                        starColor = starColor,
+                        onTimeBg = onTimeBg,
+                        onTimeText = onTimeText,
+                        lateBg = lateBg,
+                        lateText = lateText,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PreviewRouteSection(
+    route: WidgetRoute,
+    state: WidgetState,
+    spec: WidgetLayoutSpec,
+    maxRows: Int,
+    isPrimaryRoute: Boolean,
+    cardColor: Color,
+    heroCardColor: Color,
+    accentColor: Color,
+    textPrimary: Color,
+    textSecondary: Color,
+    tagBg: Color,
+    refreshBg: Color,
+    transferBg: Color,
+    transferText: Color,
+    starColor: Color,
+    onTimeBg: Color,
+    onTimeText: Color,
+    lateBg: Color,
+    lateText: Color,
+) {
+    val badgeLabel = buildString {
+        append(route.reason.ifBlank { state.dayTypeLabel })
+        if (state.mock && isPrimaryRoute) append(" · 示範")
+    }
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = route.title,
+                color = textPrimary,
+                fontSize = (if (isPrimaryRoute) spec.routeTitleSp else spec.routeTitleSp - 2).sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (spec.inlineHeaderMeta) {
+                Spacer(Modifier.width(6.dp))
+                PreviewPill(badgeLabel, tagBg, accentColor, 11)
+                if (isPrimaryRoute) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(state.updated, color = textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                    Spacer(Modifier.width(6.dp))
+                    PreviewRefreshCircle(refreshBg, accentColor, compact = false)
+                }
+            } else if (isPrimaryRoute) {
+                Spacer(Modifier.width(6.dp))
+                PreviewRefreshCircle(refreshBg, accentColor, compact = true)
+            }
+        }
+        if (!spec.inlineHeaderMeta && spec.showHeaderMetaRow) {
+            Spacer(Modifier.height(4.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                PreviewPill(badgeLabel, tagBg, accentColor, 11)
+                Spacer(Modifier.weight(1f))
+                Text(state.updated, color = textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            }
+        }
+
+        val rows = route.rows.take(maxRows)
+        if (rows.isEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Surface(shape = RoundedCornerShape(16.dp), color = cardColor, modifier = Modifier.fillMaxWidth()) {
+                Text(route.emptyText, color = textSecondary, fontSize = 14.sp, modifier = Modifier.padding(12.dp))
+            }
+        } else {
+            rows.forEachIndexed { rowIdx, row ->
+                Spacer(Modifier.height(if (rowIdx == 0) (if (spec.isWide) 8.dp else 7.dp) else spec.cardSpacingDp.dp))
+                val isHero = rowIdx == 0 && isPrimaryRoute
+                if (isHero) {
+                    PreviewHeroCard(
+                        row = row,
+                        spec = spec,
+                        heroCardColor = heroCardColor,
+                        textPrimary = textPrimary,
+                        textSecondary = textSecondary,
+                        transferBg = transferBg,
+                        transferText = transferText,
+                        starColor = starColor,
+                        onTimeBg = onTimeBg,
+                        onTimeText = onTimeText,
+                        lateBg = lateBg,
+                        lateText = lateText,
+                    )
+                } else {
+                    PreviewSecondaryCard(
+                        row = row,
+                        spec = spec,
+                        cardColor = if (row.isFavoriteTrain) heroCardColor else cardColor,
+                        textPrimary = textPrimary,
+                        textSecondary = textSecondary,
+                        transferBg = transferBg,
+                        transferText = transferText,
+                        starColor = starColor,
+                        onTimeBg = onTimeBg,
+                        onTimeText = onTimeText,
+                        lateBg = lateBg,
+                        lateText = lateText,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PreviewHeroCard(
+    row: WidgetRow,
+    spec: WidgetLayoutSpec,
+    heroCardColor: Color,
+    textPrimary: Color,
+    textSecondary: Color,
+    transferBg: Color,
+    transferText: Color,
+    starColor: Color,
+    onTimeBg: Color,
+    onTimeText: Color,
+    lateBg: Color,
+    lateText: Color,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = heroCardColor,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.padding(12.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "下一班 · ${s.dayTypeLabel}" + if (s.mock) "（示範）" else "",
-                    color = Color(0xFF0B7285),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(s.updated, color = Color(0xFF5B6670), fontSize = 11.sp)
+        Column(Modifier.padding(horizontal = 11.dp, vertical = spec.heroVerticalPaddingDp.dp)) {
+            if (spec.inlineHeroArrival) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.Bottom) {
+                        Text(row.dep, color = textPrimary, fontSize = spec.heroDepSp.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text(
+                            " → ${row.arr}",
+                            color = textSecondary,
+                            fontSize = spec.heroArrSp.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            modifier = Modifier.padding(bottom = 2.dp),
+                        )
+                    }
+                    PreviewStatusPill(row.delay, spec.statusSp, onTimeBg, onTimeText, lateBg, lateText)
+                }
+                Spacer(Modifier.height(5.dp))
+                PreviewTrainIdentity(row, spec.typeBadgeSp, spec.trainNoSp, textPrimary, starColor, transferBg, transferText, showFullTransfer = true)
+            } else {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        row.dep,
+                        color = textPrimary,
+                        fontSize = spec.heroDepSp.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f),
+                    )
+                    PreviewStatusPill(row.delay, spec.statusSp, onTimeBg, onTimeText, lateBg, lateText)
+                }
+                Spacer(Modifier.height(1.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "→ ${row.arr}",
+                        color = textSecondary,
+                        fontSize = spec.heroArrSp.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (row.transfer) {
+                        PreviewTransferPill("轉乘", transferBg, transferText)
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                PreviewTrainIdentity(row, spec.typeBadgeSp, spec.trainNoSp, textPrimary, starColor, transferBg, transferText, showFullTransfer = false)
             }
-            Spacer(Modifier.height(6.dp))
-            if (s.routes.isEmpty()) {
-                Text(s.error ?: "尚未設定路線", color = Color(0xFF1F2933), fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
+private fun PreviewSecondaryCard(
+    row: WidgetRow,
+    spec: WidgetLayoutSpec,
+    cardColor: Color,
+    textPrimary: Color,
+    textSecondary: Color,
+    transferBg: Color,
+    transferText: Color,
+    starColor: Color,
+    onTimeBg: Color,
+    onTimeText: Color,
+    lateBg: Color,
+    lateText: Color,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = cardColor,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        if (spec.singleLineSecondary) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(row.dep, color = textPrimary, fontSize = spec.secondaryDepSp.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(
+                        "→${row.arr}",
+                        color = textSecondary,
+                        fontSize = spec.secondaryArrSp.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        modifier = Modifier.padding(start = 3.dp, bottom = 1.dp),
+                    )
+                }
+                Box(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                    PreviewTrainIdentity(row, spec.typeBadgeSp, 13, textPrimary, starColor, transferBg, transferText, showFullTransfer = false, compactTransfer = true)
+                }
+                PreviewStatusPill(row.delay, spec.statusSp, onTimeBg, onTimeText, lateBg, lateText)
             }
-            s.routes.forEach { r ->
-                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(r.title, color = Color(0xFF1F2933), fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        if (r.reason.isNotBlank()) {
-                            Text(r.reason, color = Color(0xFF0B7285), fontSize = 11.sp)
+        } else {
+            Column(Modifier.padding(horizontal = 10.dp, vertical = spec.secondaryVerticalPaddingDp.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        Text(row.dep, color = textPrimary, fontSize = spec.secondaryDepSp.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        if (spec.isWide) {
+                            Text(
+                                " → ${row.arr}",
+                                color = textSecondary,
+                                fontSize = spec.secondaryArrSp.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                        } else if (row.transfer) {
+                            Spacer(Modifier.width(5.dp))
+                            PreviewTransferPill("轉", transferBg, transferText)
                         }
                     }
-                    if (r.rows.isEmpty()) {
-                        Text(r.emptyText, color = Color(0xFF5B6670), fontSize = 12.sp)
+                    PreviewStatusPill(row.delay, spec.statusSp, onTimeBg, onTimeText, lateBg, lateText)
+                }
+                Spacer(Modifier.height(4.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        PreviewTrainIdentity(
+                            row = row,
+                            badgeSp = (spec.typeBadgeSp - 1).coerceAtLeast(10),
+                            trainNoSp = 13,
+                            textPrimary = textPrimary,
+                            starColor = starColor,
+                            transferBg = transferBg,
+                            transferText = transferText,
+                            showFullTransfer = spec.isWide,
+                            compactTransfer = false,
+                        )
                     }
-                    r.rows.forEach { row ->
-                        Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("${row.dep}→${row.arr}", color = Color(0xFF1F2933), fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                (if (row.isFavoriteTrain) "★ " else "") + row.train + if (row.transfer) " 轉" else "",
-                                color = if (row.isFavoriteTrain) Color(0xFF0B7285) else Color(0xFF5B6670),
-                                fontSize = 12.sp,
-                                fontWeight = if (row.isFavoriteTrain) FontWeight.Bold else FontWeight.Normal,
-                                modifier = Modifier.weight(1f),
-                            )
-                            val d = row.delay
-                            Text(
-                                if (d == null || d <= 0) "準點" else "晚${d}分",
-                                color = if (d != null && d > 0) Color(0xFFC62828) else Color(0xFF1A7A4A),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
+                    if (!spec.isWide) {
+                        Text("→${row.arr}", color = textSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PreviewTrainIdentity(
+    row: WidgetRow,
+    badgeSp: Int,
+    trainNoSp: Int,
+    textPrimary: Color,
+    starColor: Color,
+    transferBg: Color,
+    transferText: Color,
+    showFullTransfer: Boolean,
+    compactTransfer: Boolean = false,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (row.isFavoriteTrain) {
+            Text(
+                "★",
+                color = starColor,
+                fontSize = trainNoSp.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                modifier = Modifier.padding(end = 3.dp),
+            )
+        }
+        Text(
+            text = row.trainType,
+            color = Color.White,
+            fontSize = badgeSp.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            modifier = Modifier
+                .background(WidgetThemeColors.trainTypeColor(row.trainType), RoundedCornerShape(6.dp))
+                .padding(horizontal = 6.dp, vertical = 1.dp),
+        )
+        if (row.trainNo.isNotBlank()) {
+            Text(
+                text = row.trainNo,
+                color = textPrimary,
+                fontSize = trainNoSp.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                modifier = Modifier.padding(start = 5.dp),
+            )
+        }
+        if (row.transfer && (showFullTransfer || compactTransfer)) {
+            Spacer(Modifier.width(4.dp))
+            PreviewTransferPill(if (showFullTransfer) "轉乘" else "轉", transferBg, transferText)
+        }
+    }
+}
+
+@Composable
+private fun PreviewPill(text: String, bg: Color, fg: Color, fontSp: Int) {
+    Text(
+        text = text,
+        color = fg,
+        fontSize = fontSp.sp,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        modifier = Modifier
+            .background(bg, RoundedCornerShape(50))
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+    )
+}
+
+@Composable
+private fun PreviewTransferPill(label: String, bg: Color, fg: Color) {
+    Text(
+        text = label,
+        color = fg,
+        fontSize = 10.sp,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        modifier = Modifier
+            .background(bg, RoundedCornerShape(6.dp))
+            .padding(horizontal = 5.dp, vertical = 1.dp),
+    )
+}
+
+@Composable
+private fun PreviewStatusPill(
+    delay: Int?,
+    fontSp: Int,
+    onTimeBg: Color,
+    onTimeText: Color,
+    lateBg: Color,
+    lateText: Color,
+) {
+    val isLate = delay != null && delay > 0
+    Text(
+        text = WidgetThemeColors.statusText(delay),
+        color = if (isLate) lateText else onTimeText,
+        fontSize = fontSp.sp,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        modifier = Modifier
+            .background(if (isLate) lateBg else onTimeBg, RoundedCornerShape(50))
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+    )
+}
+
+@Composable
+private fun PreviewRefreshCircle(bg: Color, tint: Color, compact: Boolean) {
+    val btnSize = if (compact) 26.dp else 28.dp
+    val iconSize = if (compact) 15.dp else 16.dp
+    Box(
+        modifier = Modifier.size(btnSize).clip(CircleShape).background(bg),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.Rounded.Refresh, contentDescription = "重新整理", tint = tint, modifier = Modifier.size(iconSize))
     }
 }
