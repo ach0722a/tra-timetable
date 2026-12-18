@@ -28,6 +28,10 @@ class MemFavoriteStore : FavoriteStore {
         val i = rows.indexOfFirst { it.id == id }
         rows[i] = rows[i].copy(sortOrder = order)
     }
+    override suspend fun updateRule(id: Long, rule: String) {
+        val i = rows.indexOfFirst { it.id == id }
+        rows[i] = rows[i].copy(widgetRule = rule)
+    }
 }
 
 class MemFavoriteStationStore : FavoriteStationStore {
@@ -86,6 +90,14 @@ class FavoritesTest {
         fav.reorder(listOf("C", "A", "B", "D").map { byName.getValue(it).id })
         assertEquals(listOf("C→C2", "A→A2", "B→B2", "D→D2"), titles())
         assertEquals(listOf(0, 1, 2, 3), fav.list().map { it.sortOrder })
+    }
+
+    @Test fun widgetRuleCanBeUpdatedOnFavorite() = runTest {
+        fav.add("1210", "新竹", "3370", "花壇", dev.railpal.domain.WidgetRule.EVE_OF_HOLIDAY)
+        val first = fav.list().single()
+        assertEquals("EVE_OF_HOLIDAY", first.widgetRule)
+        fav.setWidgetRule(first.id, dev.railpal.domain.WidgetRule.WORKDAY)
+        assertEquals("WORKDAY", fav.list().single().widgetRule)
     }
 }
 

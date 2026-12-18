@@ -93,7 +93,7 @@ fun App(vm: MainViewModel, twoPane: Boolean) {
         Surface(Modifier.fillMaxSize().padding(pad).navigationBarsPadding(), color = MaterialTheme.colorScheme.background) {
             when {
                 state.screen == Screen.SETTINGS -> SettingsScreen(state, vm, Modifier.fillMaxSize())
-                state.screen == Screen.FAVORITES -> FavoritesScreen(vm, Modifier.fillMaxSize())
+                state.screen == Screen.FAVORITES -> FavoritesScreen(vm, twoPane, Modifier.fillMaxSize())
                 state.screen == Screen.MAP -> MapScreen(state, vm, Modifier.fillMaxSize())
                 twoPane -> Row(Modifier.fillMaxSize()) {
                     Box(Modifier.weight(0.5f).fillMaxHeight()) {

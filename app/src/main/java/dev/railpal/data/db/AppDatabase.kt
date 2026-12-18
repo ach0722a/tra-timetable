@@ -8,8 +8,18 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [StationEntity::class, TripEntity::class, TimetableMetaEntity::class, FareEntity::class, HistoryEntity::class, FavoriteEntity::class, FavoriteStationEntity::class],
-    version = 4,
+    entities = [
+        StationEntity::class,
+        TripEntity::class,
+        TimetableMetaEntity::class,
+        FareEntity::class,
+        HistoryEntity::class,
+        FavoriteEntity::class,
+        FavoriteStationEntity::class,
+        FavoriteTrainEntity::class,
+        RouteUsageEntity::class,
+    ],
+    version = 5,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -17,13 +27,15 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun history(): HistoryDao
     abstract fun favorites(): FavoriteDao
     abstract fun favoriteStations(): FavoriteStationDao
+    abstract fun favoriteTrains(): FavoriteTrainDao
+    abstract fun routeUsage(): RouteUsageDao
 
     companion object {
         @Volatile private var instance: AppDatabase? = null
 
         fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "railpal.db")
-                .addMigrations(MIGRATION_3_4)
+                .addMigrations(MIGRATION_3_4, MIGRATION_4_5)
                 .fallbackToDestructiveMigration(true)
                 .build().also { instance = it }
         }
@@ -49,5 +61,28 @@ val MIGRATION_3_4_SQL: List<String> = listOf(
 val MIGRATION_3_4 = object : Migration(3, 4) {
     override fun migrate(db: SupportSQLiteDatabase) {
         MIGRATION_3_4_SQL.forEach { db.execSQL(it) }
+    }
+}
+
+/**
+ * v4 → v5：
+ * - favorites 新增 widgetRule 欄位（預設 'NONE'；既有的 新竹→花壇 設為 EVE_OF_HOLIDAY、花壇→新竹 設為 LAST_DAY_OF_HOLIDAY）
+ * - 新增 favorite_trains（最愛車次）
+ * - 新增 route_usage（依日期類型自動學習最常查詢路線）
+ */
+val MIGRATION_4_5_SQL: List<String> = listOf(
+    "ALTER TABLE `favorites` ADD COLUMN `widgetRule` TEXT NOT NULL DEFAULT 'NONE'",
+    "UPDATE `favorites` SET `widgetRule` = 'EVE_OF_HOLIDAY' WHERE `originId` = '1210' AND `destId` = '3370' AND `widgetRule` = 'NONE'",
+    "UPDATE `favorites` SET `widgetRule` = 'LAST_DAY_OF_HOLIDAY' WHERE `originId` = '3370' AND `destId` = '1210' AND `widgetRule` = 'NONE'",
+    "CREATE TABLE IF NOT EXISTS `favorite_trains` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `trainNo` TEXT NOT NULL, " +
+        "`typeName` TEXT NOT NULL, `originId` TEXT NOT NULL, `originName` TEXT NOT NULL, `destId` TEXT NOT NULL, `destName` TEXT NOT NULL, `sortOrder` INTEGER NOT NULL)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS `index_favorite_trains_trainNo_originId_destId` ON `favorite_trains` (`trainNo`, `originId`, `destId`)",
+    "CREATE TABLE IF NOT EXISTS `route_usage` (`dayType` TEXT NOT NULL, `originId` TEXT NOT NULL, `originName` TEXT NOT NULL, " +
+        "`destId` TEXT NOT NULL, `destName` TEXT NOT NULL, `count` INTEGER NOT NULL, `lastUsed` INTEGER NOT NULL, PRIMARY KEY(`dayType`, `originId`, `destId`))",
+)
+
+val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        MIGRATION_4_5_SQL.forEach { db.execSQL(it) }
     }
 }

@@ -1,6 +1,7 @@
 package dev.railpal
 
 import dev.railpal.data.db.MIGRATION_3_4_SQL
+import dev.railpal.data.db.MIGRATION_4_5_SQL
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -68,5 +69,34 @@ class MigrationTest {
         exec("INSERT INTO favorites (originId, originName, destId, destName, sortOrder) VALUES ('a','A','b','B',0)")
         val dup = runCatching { exec("INSERT INTO favorites (originId, originName, destId, destName, sortOrder) VALUES ('a','A','b','B',1)") }
         assertEquals(true, dup.isFailure)
+    }
+
+    @Test fun migration4To5PreservesFavoritesAddsWidgetRuleAndNewTables() {
+        history(1, "1210", "3370", pinned = true, lastUsed = 300)
+        history(2, "3370", "1210", pinned = true, lastUsed = 200)
+        history(3, "1000", "3300", pinned = true, lastUsed = 100)
+        MIGRATION_3_4_SQL.forEach { exec(it) }
+        MIGRATION_4_5_SQL.forEach { exec(it) }
+
+        val favs = query("SELECT originId, destId, widgetRule FROM favorites ORDER BY sortOrder")
+        assertEquals(
+            listOf(
+                listOf("1210", "3370", "EVE_OF_HOLIDAY"),
+                listOf("3370", "1210", "LAST_DAY_OF_HOLIDAY"),
+                listOf("1000", "3300", "NONE"),
+            ),
+            favs,
+        )
+
+        // favorite_trains 唯一索引 (trainNo, originId, destId)
+        exec("INSERT INTO favorite_trains (trainNo, typeName, originId, originName, destId, destName, sortOrder) VALUES ('2213','區間車','1210','新竹','3370','花壇',0)")
+        val dupTrain = runCatching {
+            exec("INSERT INTO favorite_trains (trainNo, typeName, originId, originName, destId, destName, sortOrder) VALUES ('2213','區間車','1210','新竹','3370','花壇',1)")
+        }
+        assertEquals(true, dupTrain.isFailure)
+
+        // route_usage 主鍵 (dayType, originId, destId)
+        exec("INSERT INTO route_usage (dayType, originId, originName, destId, destName, count, lastUsed) VALUES ('WORKDAY','1210','新竹','1000','臺北',3,1000)")
+        assertEquals(listOf(listOf("WORKDAY", "1210", "1000", "3")), query("SELECT dayType, originId, destId, count FROM route_usage"))
     }
 }

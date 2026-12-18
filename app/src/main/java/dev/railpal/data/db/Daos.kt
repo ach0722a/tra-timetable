@@ -2,6 +2,8 @@ package dev.railpal.data.db
 
 import dev.railpal.data.FavoriteStationStore
 import dev.railpal.data.FavoriteStore
+import dev.railpal.data.FavoriteTrainStore
+import dev.railpal.data.RouteUsageStore
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -122,6 +124,9 @@ interface FavoriteDao : FavoriteStore {
 
     @Query("UPDATE favorites SET sortOrder = :order WHERE id = :id")
     override suspend fun updateOrder(id: Long, order: Int)
+
+    @Query("UPDATE favorites SET widgetRule = :rule WHERE id = :id")
+    override suspend fun updateRule(id: Long, rule: String)
 }
 
 @Dao
@@ -140,4 +145,43 @@ interface FavoriteStationDao : FavoriteStationStore {
 
     @Query("UPDATE favorite_stations SET sortOrder = :order WHERE stationId = :stationId")
     override suspend fun updateOrder(stationId: String, order: Int)
+}
+
+@Dao
+interface FavoriteTrainDao : FavoriteTrainStore {
+    @Query("SELECT * FROM favorite_trains ORDER BY sortOrder, id")
+    fun observeAll(): Flow<List<FavoriteTrainEntity>>
+
+    @Query("SELECT * FROM favorite_trains ORDER BY sortOrder, id")
+    override suspend fun all(): List<FavoriteTrainEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    override suspend fun insert(f: FavoriteTrainEntity): Long
+
+    @Query("DELETE FROM favorite_trains WHERE id = :id")
+    override suspend fun deleteById(id: Long)
+
+    @Query("UPDATE favorite_trains SET sortOrder = :order WHERE id = :id")
+    override suspend fun updateOrder(id: Long, order: Int)
+}
+
+@Dao
+interface RouteUsageDao : RouteUsageStore {
+    @Query("SELECT * FROM route_usage ORDER BY count DESC, lastUsed DESC")
+    fun observeAll(): Flow<List<RouteUsageEntity>>
+
+    @Query("SELECT * FROM route_usage ORDER BY count DESC, lastUsed DESC")
+    override suspend fun all(): List<RouteUsageEntity>
+
+    @Query("SELECT * FROM route_usage WHERE dayType = :dayType ORDER BY count DESC, lastUsed DESC")
+    override suspend fun forDayType(dayType: String): List<RouteUsageEntity>
+
+    @Query("SELECT * FROM route_usage WHERE dayType = :dayType AND originId = :originId AND destId = :destId")
+    override suspend fun find(dayType: String, originId: String, destId: String): RouteUsageEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    override suspend fun upsert(e: RouteUsageEntity)
+
+    @Query("DELETE FROM route_usage")
+    override suspend fun clearAll()
 }

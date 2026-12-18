@@ -27,7 +27,17 @@ data class AppSettings(
     val forceMock: Boolean = false,
     val minTransfer: Int = 5,
     val theme: ThemeMode = ThemeMode.LIGHT,
-)
+    /** 上班日 Widget 預設路線（初始為 新竹 → 花壇）。 */
+    val workdayOriginId: String = TraRepository.DEFAULT_ORIGIN,
+    val workdayOriginName: String = "新竹",
+    val workdayDestId: String = TraRepository.DEFAULT_DEST,
+    val workdayDestName: String = "花壇",
+    /** 使用者是否在設定頁明確指定過上班日預設路線（true 時優先於自動學習）。 */
+    val workdayCustomized: Boolean = false,
+) {
+    val workdayDefaultRoute: RouteRef
+        get() = RouteRef(workdayOriginId, workdayOriginName, workdayDestId, workdayDestName)
+}
 
 class SettingsStore(private val context: Context) {
     private val forceMockKey = booleanPreferencesKey("force_mock")
@@ -35,12 +45,23 @@ class SettingsStore(private val context: Context) {
     private val seededKey = booleanPreferencesKey("seeded_defaults")
     private val themeKey = stringPreferencesKey("theme")
     private val stationsSeededKey = booleanPreferencesKey("seeded_favorite_stations")
+    private val workdayOriginIdKey = stringPreferencesKey("workday_origin_id")
+    private val workdayOriginNameKey = stringPreferencesKey("workday_origin_name")
+    private val workdayDestIdKey = stringPreferencesKey("workday_dest_id")
+    private val workdayDestNameKey = stringPreferencesKey("workday_dest_name")
+    private val workdayCustomizedKey = booleanPreferencesKey("workday_customized")
+    private val lastWidgetDayKey = stringPreferencesKey("last_widget_day_state")
 
     val settings: Flow<AppSettings> = context.settingsStore.data.map {
         AppSettings(
             forceMock = it[forceMockKey] ?: false,
             minTransfer = it[minTransferKey] ?: 5,
             theme = ThemeMode.parse(it[themeKey]),
+            workdayOriginId = it[workdayOriginIdKey] ?: TraRepository.DEFAULT_ORIGIN,
+            workdayOriginName = it[workdayOriginNameKey] ?: "新竹",
+            workdayDestId = it[workdayDestIdKey] ?: TraRepository.DEFAULT_DEST,
+            workdayDestName = it[workdayDestNameKey] ?: "花壇",
+            workdayCustomized = it[workdayCustomizedKey] ?: false,
         )
     }
 
@@ -59,4 +80,17 @@ class SettingsStore(private val context: Context) {
     suspend fun setTheme(m: ThemeMode) = context.settingsStore.edit { it[themeKey] = m.name }
 
     suspend fun setMinTransfer(v: Int) = context.settingsStore.edit { it[minTransferKey] = v.coerceIn(2, 20) }
+
+    suspend fun setWorkdayDefault(originId: String, originName: String, destId: String, destName: String, customized: Boolean = true) =
+        context.settingsStore.edit {
+            it[workdayOriginIdKey] = originId
+            it[workdayOriginNameKey] = originName
+            it[workdayDestIdKey] = destId
+            it[workdayDestNameKey] = destName
+            it[workdayCustomizedKey] = customized
+        }
+
+    suspend fun lastWidgetDayState(): String? = context.settingsStore.data.first()[lastWidgetDayKey]
+
+    suspend fun setLastWidgetDayState(state: String) = context.settingsStore.edit { it[lastWidgetDayKey] = state }
 }

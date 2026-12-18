@@ -60,6 +60,7 @@ private val Dark = darkColorScheme(
     tertiary = Color(0xFF7FD6E3),
     background = Color(0xFF121517),
     surface = Color(0xFF121517),
+    surfaceContainerLow = Color(0xFF1A2023),
     surfaceContainer = Color(0xFF1C2124),
     surfaceContainerHigh = Color(0xFF262C30),
     outline = Color(0xFF8C979F),

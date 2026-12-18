@@ -11,7 +11,10 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import dev.railpal.RailPalApp
+import dev.railpal.data.TraRepository
 import dev.railpal.widget.RouteWidget
+import java.time.Duration
+import java.time.ZonedDateTime
 import java.util.concurrent.TimeUnit
 
 private val networkOnly = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
@@ -23,7 +26,7 @@ private val networkOnly = Constraints.Builder().setRequiredNetworkType(NetworkTy
 class DailySyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val ok = RailPalApp.repo(applicationContext).dailySync()
-        RouteWidget.updateAll(applicationContext)
+        RouteWidget.updateAllLocalOnly(applicationContext)
         return if (ok || runAttemptCount >= 3) Result.success() else Result.retry()
     }
 
@@ -92,6 +95,35 @@ class WidgetRefreshWorker(context: Context, params: WorkerParameters) : Coroutin
             val req = PeriodicWorkRequestBuilder<WidgetRefreshWorker>(15, TimeUnit.MINUTES).build()
             WorkManager.getInstance(context)
                 .enqueueUniquePeriodicWork("widget_refresh", ExistingPeriodicWorkPolicy.KEEP, req)
+        }
+    }
+}
+
+/**
+ * 每日 00:00 自動依政府辦公日曆切換 Widget 顯示路線，只使用本機時刻表（0 次 TDX API 呼叫）。
+ */
+class WidgetMidnightWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        RouteWidget.updateAllLocalOnly(applicationContext)
+        scheduleNext(applicationContext)
+        return Result.success()
+    }
+
+    companion object {
+        private const val NAME = "widget_midnight_refresh"
+
+        /** 計算距離下一個 00:00:05（台北時間）的毫秒數。 */
+        fun millisUntilNextMidnight(now: ZonedDateTime = TraRepository.now()): Long {
+            val next = now.toLocalDate().plusDays(1).atStartOfDay(now.zone).plusSeconds(5)
+            return Duration.between(now, next).toMillis().coerceAtLeast(1_000L)
+        }
+
+        fun scheduleNext(context: Context, now: ZonedDateTime = TraRepository.now()) {
+            val delayMs = millisUntilNextMidnight(now)
+            val req = OneTimeWorkRequestBuilder<WidgetMidnightWorker>()
+                .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork(NAME, ExistingWorkPolicy.REPLACE, req)
         }
     }
 }

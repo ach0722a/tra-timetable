@@ -92,7 +92,7 @@ data class HistoryEntity(
     val useCount: Int = 1,
 )
 
-/** 我的最愛（路線），依 [sortOrder] 排序。v4 起取代 history.pinned（由 MIGRATION_3_4 搬移）。 */
+/** 我的最愛（路線），依 [sortOrder] 排序。v4 起取代 history.pinned（由 MIGRATION_3_4 搬移）；v5 新增 widgetRule。 */
 @Entity(tableName = "favorites", indices = [Index(value = ["originId", "destId"], unique = true)])
 data class FavoriteEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -101,6 +101,7 @@ data class FavoriteEntity(
     val destId: String,
     val destName: String,
     val sortOrder: Int,
+    val widgetRule: String = "NONE",
 )
 
 /** 常用車站（選站畫面「★ 常用」分類），依 [sortOrder] 排序。v4 新增。 */
@@ -108,4 +109,32 @@ data class FavoriteEntity(
 data class FavoriteStationEntity(
     @PrimaryKey val stationId: String,
     val sortOrder: Int,
+)
+
+/** 最愛車次（例如 2213 新竹→花壇），依 [sortOrder] 排序。v5 新增。 */
+@Entity(
+    tableName = "favorite_trains",
+    indices = [Index(value = ["trainNo", "originId", "destId"], unique = true)],
+)
+data class FavoriteTrainEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val trainNo: String,
+    val typeName: String,
+    val originId: String,
+    val originName: String,
+    val destId: String,
+    val destName: String,
+    val sortOrder: Int,
+)
+
+/** 自動學習紀錄：依日期類型（[dayType]）累計各路線查詢次數，無明確規則時由 Widget 自動採用。v5 新增。 */
+@Entity(tableName = "route_usage", primaryKeys = ["dayType", "originId", "destId"])
+data class RouteUsageEntity(
+    val dayType: String,
+    val originId: String,
+    val originName: String,
+    val destId: String,
+    val destName: String,
+    val count: Int,
+    val lastUsed: Long,
 )

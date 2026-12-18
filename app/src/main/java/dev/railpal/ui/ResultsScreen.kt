@@ -98,7 +98,11 @@ fun ResultsScreen(
     val res = state.result ?: return
     val names = state.stations.associate { it.id to it.name }
     val favs by vm.favorites.collectAsState()
+    val favTrains by vm.favoriteTrains.collectAsState()
     val favorite = favs.any { it.originId == res.originId && it.destId == res.destId }
+    val favTrainNos = remember(favTrains, res.originId, res.destId) {
+        favTrains.filter { it.originId == res.originId && it.destId == res.destId }.map { it.trainNo }.toSet()
+    }
     val list = state.filtered
     val live = state.live?.trains.orEmpty()
     val now = TraRepository.now()
@@ -176,9 +180,24 @@ fun ResultsScreen(
             LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 96.dp)) {
                 itemsIndexed(list, key = { _, o -> o.journey.key }) { _, o ->
                     val st = rowStatus(o, live[o.journey.legs.first().trip.trainNo], isToday, nowMin)
+                    val firstTrip = o.journey.legs.first().trip
+                    val isFavTrain = o.journey.isDirect && firstTrip.trainNo in favTrainNos
                     ResultRow(
                         o, names, st, state.faresPending,
                         selected = twoPane && state.selected?.journey?.key == o.journey.key,
+                        isFavoriteTrain = isFavTrain,
+                        onToggleFavoriteTrain = if (o.journey.isDirect) {
+                            {
+                                vm.toggleFavoriteTrain(
+                                    trainNo = firstTrip.trainNo,
+                                    typeName = firstTrip.typeName,
+                                    originId = res.originId,
+                                    originName = names[res.originId] ?: res.originId,
+                                    destId = res.destId,
+                                    destName = names[res.destId] ?: res.destId,
+                                )
+                            }
+                        } else null,
                         onClick = { vm.select(o, twoPane) },
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -213,7 +232,16 @@ fun ResultsScreen(
 }
 
 @Composable
-private fun ResultRow(o: JourneyOption, names: Map<String, String>, st: RowStatus, faresPending: Boolean, selected: Boolean, onClick: () -> Unit) {
+private fun ResultRow(
+    o: JourneyOption,
+    names: Map<String, String>,
+    st: RowStatus,
+    faresPending: Boolean,
+    selected: Boolean,
+    isFavoriteTrain: Boolean,
+    onToggleFavoriteTrain: (() -> Unit)?,
+    onClick: () -> Unit,
+) {
     val j = o.journey
     val faded = st.gone
     val main = if (faded) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface
@@ -222,29 +250,30 @@ private fun ResultRow(o: JourneyOption, names: Map<String, String>, st: RowStatu
             .fillMaxWidth()
             .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 12.dp),
+            .padding(start = 10.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.width(76.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.width(70.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             j.legs.forEach { leg ->
                 Text(
                     leg.trip.typeName.substringBefore("("),
                     color = if (faded) main else RailColors.fareClass(leg.trip.fareClass),
-                    fontSize = 15.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
+                    maxLines = 1,
                 )
-                Text(leg.trip.trainNo, color = if (faded) main else MaterialTheme.colorScheme.tertiary, fontSize = 17.sp)
+                Text(leg.trip.trainNo, color = if (faded) main else MaterialTheme.colorScheme.tertiary, fontSize = 16.sp)
             }
         }
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(TimeParser.format(j.departure), fontSize = 26.sp, fontWeight = FontWeight.Bold, color = main)
-                Column(Modifier.padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(TimeParser.format(j.departure), fontSize = 24.sp, fontWeight = FontWeight.Bold, color = main)
+                Column(Modifier.padding(horizontal = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("→", color = MaterialTheme.colorScheme.outline)
                 }
-                Text(TimeParser.format(j.arrival), fontSize = 26.sp, fontWeight = FontWeight.Bold, color = main)
+                Text(TimeParser.format(j.arrival), fontSize = 24.sp, fontWeight = FontWeight.Bold, color = main)
             }
-            Text(TimeParser.duration(j.duration).replace("小時", "時"), color = MaterialTheme.colorScheme.outline, fontSize = 14.sp)
+            Text(TimeParser.duration(j.duration).replace("小時", "時"), color = MaterialTheme.colorScheme.outline, fontSize = 13.sp)
             if (!j.isDirect) {
                 Text(
                     j.transferStationIds.zip(j.waits).joinToString("、") { (s, w) -> "${names[s] ?: s}轉 等${w}分" },
@@ -257,18 +286,27 @@ private fun ResultRow(o: JourneyOption, names: Map<String, String>, st: RowStatu
         Text(
             st.text,
             color = st.color ?: if (faded) main else MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 15.sp,
+            fontSize = 14.sp,
             fontWeight = if (st.color != null) FontWeight.Bold else FontWeight.Normal,
             textAlign = TextAlign.Center,
-            modifier = Modifier.width(64.dp),
+            modifier = Modifier.width(56.dp),
         )
         Text(
             fareLabel(o, faresPending),
             color = if (faded) main else MaterialTheme.colorScheme.secondary,
-            fontSize = 16.sp,
+            fontSize = 15.sp,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.End,
-            modifier = Modifier.width(64.dp),
+            modifier = Modifier.width(54.dp),
         )
+        if (onToggleFavoriteTrain != null) {
+            IconButton(onClick = onToggleFavoriteTrain, modifier = Modifier.width(38.dp)) {
+                Icon(
+                    if (isFavoriteTrain) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                    if (isFavoriteTrain) "從最愛車次移除" else "加入最愛車次",
+                    tint = if (isFavoriteTrain) RailColors.late else MaterialTheme.colorScheme.outline,
+                )
+            }
+        }
     }
 }

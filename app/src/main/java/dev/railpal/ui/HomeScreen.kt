@@ -165,7 +165,7 @@ fun HomeScreen(
                 }
             }
 
-            if (state.pinned.isNotEmpty()) {
+            if (state.pinned.isNotEmpty() || state.favoriteTrainStatuses.isNotEmpty()) {
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         SectionTitle("我的最愛", Icons.Filled.Favorite, Modifier.weight(1f))
@@ -174,6 +174,13 @@ fun HomeScreen(
                 }
                 items(state.pinned, key = { "p" + it.route.favoriteId + it.route.originId + it.route.destId }) { p ->
                     FavoriteCard(p, state, onClick = { vm.searchRoute(p.route.originId, p.route.destId) })
+                }
+                items(state.favoriteTrainStatuses, key = { "ft" + it.favorite.id }) { st ->
+                    FavoriteTrainCard(
+                        status = st,
+                        state = state,
+                        onClick = { vm.openFavoriteTrain(st, twoPane) },
+                    )
                 }
             }
 
@@ -319,8 +326,11 @@ private fun QuickButton(text: String, icon: ImageVector, modifier: Modifier, onC
         shape = RoundedCornerShape(12.dp),
         modifier = modifier.height(64.dp),
         contentPadding = PaddingValues(4.dp),
-        // 次要按鈕：白底、青綠框、青綠字
-        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White, contentColor = MaterialTheme.colorScheme.secondary),
+        // 次要按鈕：淺底（深色模式下自動轉深色卡片）、青綠框、青綠字
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.secondary,
+        ),
         border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.secondary),
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -367,7 +377,7 @@ private fun FavoriteCard(p: PinnedSummary, state: UiState, onClick: () -> Unit) 
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(12.dp),
-        color = Color.White,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         shadowElevation = 2.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -376,6 +386,14 @@ private fun FavoriteCard(p: PinnedSummary, state: UiState, onClick: () -> Unit) 
                 Icon(Icons.Filled.Favorite, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.secondary)
                 Spacer(Modifier.width(6.dp))
                 Text(p.route.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                if (p.route.widgetRule != dev.railpal.domain.WidgetRule.NONE) {
+                    Text(
+                        p.route.widgetRule.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.padding(end = if (p.general && p.next.isNotEmpty()) 6.dp else 0.dp),
+                    )
+                }
                 if (p.general && p.next.isNotEmpty()) {
                     Text("定期時刻", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -383,12 +401,19 @@ private fun FavoriteCard(p: PinnedSummary, state: UiState, onClick: () -> Unit) 
             if (p.next.isEmpty()) {
                 Text(p.emptyText, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
             }
+            val favNos = p.upcoming?.favoriteTrainNos.orEmpty()
             p.next.forEachIndexed { i, o ->
                 val first = o.journey.legs.first()
+                val isFavTrain = o.journey.isDirect && first.trip.trainNo in favNos
                 Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     TrainBadge(first.trip)
                     Spacer(Modifier.width(6.dp))
-                    Text(first.trip.trainNo, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        (if (isFavTrain) "★ " else "") + first.trip.trainNo,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (isFavTrain) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = if (isFavTrain) FontWeight.Bold else FontWeight.Normal,
+                    )
                     Spacer(Modifier.width(10.dp))
                     Text(
                         "${TimeParser.format(o.journey.departure)} → ${TimeParser.format(o.journey.arrival)}",

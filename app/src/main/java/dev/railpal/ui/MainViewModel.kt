@@ -8,6 +8,7 @@ import dev.railpal.RailPalApp
 import dev.railpal.data.AppSettings
 import dev.railpal.data.BoardEntry
 import dev.railpal.data.DataSourceException
+import dev.railpal.data.FavoriteTrainStatus
 import dev.railpal.data.JourneyOption
 import dev.railpal.data.LiveSnapshot
 import dev.railpal.data.RouteRef
@@ -26,11 +27,16 @@ import dev.railpal.data.db.HistoryEntity
 import dev.railpal.data.toRoute
 import dev.railpal.data.db.FavoriteEntity
 import dev.railpal.data.db.FavoriteStationEntity
+import dev.railpal.data.db.FavoriteTrainEntity
+import dev.railpal.data.db.RouteUsageEntity
+import dev.railpal.domain.DayType
 import dev.railpal.domain.FareClass
 import dev.railpal.domain.Journey
 import dev.railpal.domain.Station
 import dev.railpal.domain.TimeParser
+import dev.railpal.domain.WidgetRule
 import dev.railpal.widget.RouteWidget
+import dev.railpal.widget.WidgetState
 import dev.railpal.work.DailySyncWorker
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -95,6 +101,8 @@ data class UiState(
     /** 結果頁的票價還在背景查詢（快取沒有、可能在排隊等 TDX 限流）。 */
     val faresPending: Boolean = false,
     val pinned: List<PinnedSummary> = emptyList(),
+    val favoriteTrainStatuses: List<FavoriteTrainStatus> = emptyList(),
+    val todayDayType: DayType = DayType.WORKDAY,
     val boardStation: Station? = null,
     val board: List<BoardEntry> = emptyList(),
     val boardLoading: Boolean = false,
@@ -145,9 +153,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun reorderFavoriteStations(ids: List<String>) = viewModelScope.launch { repo.reorderFavoriteStations(ids) }
 
-    /** 我的最愛（依使用者排序）。 */
+    /** 我的最愛（路線，依使用者排序）。 */
     val favorites: StateFlow<List<FavoriteEntity>> =
         repo.favoritesFlow().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** 最愛車次（依使用者排序）。 */
+    val favoriteTrains: StateFlow<List<FavoriteTrainEntity>> =
+        repo.favoriteTrainsFlow().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** 自動學習紀錄（依日期類型統計路線查詢次數）。 */
+    val routeUsage: StateFlow<List<RouteUsageEntity>> =
+        repo.routeUsageFlow().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val settings = repo.settings.settings.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
     val lastSync = repo.lastSync().stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -157,9 +173,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setForeground(v: Boolean) {
         foreground.value = v
+        if (v) {
+            _state.update { it.copy(todayDayType = repo.dayType()) }
+            viewModelScope.launch { RouteWidget.updateIfDayStateChanged(getApplication()) }
+        }
     }
 
     init {
+        _state.update { it.copy(todayDayType = repo.dayType()) }
         viewModelScope.launch {
             repo.seedDefaults()
             repo.seedFavoriteStations()
@@ -167,6 +188,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             prefetchPinnedFares()
         }
         viewModelScope.launch { favorites.collect { refreshPinned() } }
+        viewModelScope.launch {
+            favoriteTrains.collect {
+                refreshFavoriteTrains()
+                refreshPinned()
+            }
+        }
         // 當日時刻表抓到（或下載狀態改變）時，用新的本機資料重新整理畫面
         viewModelScope.launch {
             combine(repo.dataVersion, repo.dailyStates) { v, s -> v to s }.drop(1).collect { refreshFromLocal() }
@@ -207,6 +234,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         refreshPinned()
+        refreshFavoriteTrains()
     }
 
     fun reloadSource() = viewModelScope.launch {
@@ -237,6 +265,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(sourceReady = true, mock = mock, keySource = keySource, error = "資料稍後更新") }
         }
         refreshPinned()
+        refreshFavoriteTrains()
     }
 
     /** 常用路線的票價先在背景排隊查好寫進快取，之後查時刻表就直接有票價。 */
@@ -290,6 +319,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 .getOrElse { PinnedSummary(r, null, failed = true) }
         }
         _state.update { it.copy(pinned = list) }
+    }
+
+    private suspend fun refreshFavoriteTrains() {
+        val trains = favoriteTrains.value
+        if (trains.isEmpty()) {
+            _state.update { it.copy(favoriteTrainStatuses = emptyList()) }
+            return
+        }
+        val statuses = runCatching { repo.favoriteTrainStatuses(trains) }.getOrDefault(emptyList())
+        _state.update { it.copy(favoriteTrainStatuses = statuses) }
     }
 
     fun setOrigin(s: Station) = _state.update { it.copy(origin = s) }
@@ -410,20 +449,85 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val o = Station(res.originId, names[res.originId] ?: res.originId)
         val d = Station(res.destId, names[res.destId] ?: res.destId)
         val now = repo.toggleFavorite(o, d)
-        RouteWidget.updateAll(getApplication())
+        RouteWidget.updateAllLocalOnly(getApplication())
         _state.update { it.copy(message = if (now) "已加入我的最愛，首頁與 Widget 會顯示下一班" else "已從我的最愛移除") }
     }
 
     fun removeFavorite(id: Long) = viewModelScope.launch {
         repo.removeFavorite(id)
-        RouteWidget.updateAll(getApplication())
+        RouteWidget.updateAllLocalOnly(getApplication())
     }
 
     /** 我的最愛清單拖曳排序後，依新順序存回去。 */
     fun reorderFavorites(ids: List<Long>) = viewModelScope.launch {
         repo.reorderFavorites(ids)
-        RouteWidget.updateAll(getApplication())
+        RouteWidget.updateAllLocalOnly(getApplication())
     }
+
+    /** 設定最愛路線的 Widget 顯示規則（放假前一天／放假最後一天／上班日／總是／不指定）。 */
+    fun setFavoriteWidgetRule(id: Long, rule: WidgetRule) = viewModelScope.launch {
+        repo.setFavoriteWidgetRule(id, rule)
+        RouteWidget.updateAllLocalOnly(getApplication())
+        _state.update { it.copy(message = "Widget 規則已設為「${rule.label}」") }
+    }
+
+    /** 結果頁／詳情頁加入或移出「最愛車次」。 */
+    fun toggleFavoriteTrain(
+        trainNo: String,
+        typeName: String,
+        originId: String,
+        originName: String,
+        destId: String,
+        destName: String,
+    ) = viewModelScope.launch {
+        val added = repo.toggleFavoriteTrain(trainNo, typeName, originId, originName, destId, destName)
+        RouteWidget.updateAllLocalOnly(getApplication())
+        _state.update {
+            it.copy(
+                message = if (added) "已將 $trainNo 次（$originName→$destName）加入最愛車次"
+                else "已從最愛車次移除 $trainNo 次",
+            )
+        }
+    }
+
+    fun removeFavoriteTrain(id: Long) = viewModelScope.launch {
+        repo.removeFavoriteTrain(id)
+        RouteWidget.updateAllLocalOnly(getApplication())
+    }
+
+    fun openFavoriteTrain(status: FavoriteTrainStatus, twoPane: Boolean) {
+        val opt = status.option
+        if (opt == null) {
+            _state.update { it.copy(message = "${status.favorite.trainNo} 次列車今日未行駛") }
+        } else {
+            select(opt, twoPane)
+        }
+    }
+
+    /** 設定頁：指定上班日 Widget 預設路線。 */
+    fun setWorkdayDefault(origin: Station, dest: Station) = viewModelScope.launch {
+        repo.settings.setWorkdayDefault(origin.id, origin.name, dest.id, dest.name, customized = true)
+        RouteWidget.updateAllLocalOnly(getApplication())
+        _state.update { it.copy(message = "上班日預設路線已設為 ${origin.name} → ${dest.name}") }
+    }
+
+    /** 設定頁：恢復上班日預設路線為初始設定（新竹 → 花壇，並允許自動學習）。 */
+    fun resetWorkdayDefault() = viewModelScope.launch {
+        repo.settings.setWorkdayDefault(TraRepository.DEFAULT_ORIGIN, "新竹", TraRepository.DEFAULT_DEST, "花壇", customized = false)
+        RouteWidget.updateAllLocalOnly(getApplication())
+        _state.update { it.copy(message = "已恢復上班日預設路線（新竹 → 花壇）") }
+    }
+
+    /** 設定頁：清除依日期類型統計的自動學習紀錄。 */
+    fun clearAutoLearning() = viewModelScope.launch {
+        repo.clearAutoLearning()
+        RouteWidget.updateAllLocalOnly(getApplication())
+        _state.update { it.copy(message = "已清除自動學習紀錄") }
+    }
+
+    /** 設定頁即時預覽不同日期類型的 Widget 顯示狀態（0 次 TDX API 呼叫）。 */
+    suspend fun loadWidgetPreview(dayType: DayType): WidgetState =
+        RouteWidget.buildState(repo, dayType, _state.value.live ?: repo.cachedLive())
 
     /** 刪除單筆搜尋歷史（垃圾桶）。 */
     fun deleteHistory(h: HistoryEntity) = viewModelScope.launch { repo.deleteHistory(h.id) }

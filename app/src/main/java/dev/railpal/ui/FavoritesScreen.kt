@@ -1,6 +1,7 @@
 package dev.railpal.ui
 
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,8 +17,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Route
+import androidx.compose.material.icons.outlined.Train
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -36,14 +41,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import dev.railpal.data.FavoriteTrainStatus
 import dev.railpal.data.db.FavoriteEntity
+import dev.railpal.domain.TimeParser
+import dev.railpal.domain.WidgetRule
 
 /** 拖曳時把第 [from] 個移到 [to]（純函式，畫面與測試共用）。 */
 fun <T> List<T>.moved(from: Int, to: Int): List<T> {
@@ -51,15 +58,20 @@ fun <T> List<T>.moved(from: Int, to: Int): List<T> {
     return toMutableList().apply { add(to, removeAt(from)) }
 }
 
-/** 我的最愛清單：點一下查詢、垃圾桶刪除、長按右側把手拖曳排序。 */
+/**
+ * 我的最愛頁面：分為「路線」與「車次」兩個區塊。
+ * - 路線：點一下查詢、長按右側把手拖曳排序、可設定桌面 Widget 自動切換規則（放假前一天／放假最後一天／上班日／總是）。
+ * - 車次：顯示今日發車與抵達時間及即時誤點；若當日未行駛則顯示「今日未行駛」。
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun FavoritesScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
+fun FavoritesScreen(vm: MainViewModel, twoPane: Boolean = false, modifier: Modifier = Modifier) {
+    val state by vm.state.collectAsState()
     val favorites by vm.favorites.collectAsState()
     val items = remember { mutableStateListOf<FavoriteEntity>() }
     var dragging by remember { mutableStateOf<Long?>(null) }
     var offset by remember { mutableFloatStateOf(0f) }
-    val rowPx = with(LocalDensity.current) { 72.dp.toPx() }
+    val rowPx = with(LocalDensity.current) { 112.dp.toPx() }
 
     LaunchedEffect(favorites) {
         if (dragging == null) {
@@ -78,78 +90,195 @@ fun FavoritesScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                 navigationIconContentColor = MaterialTheme.colorScheme.onPrimary,
             ),
         )
-        if (items.isEmpty()) {
-            Text(
-                "還沒有最愛的路線。查詢後點結果頁右上角的愛心，就會加到這裡。",
-                modifier = Modifier.padding(24.dp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else {
-            Text(
-                "長按右側把手可拖曳排序；首頁與 Widget 依這個順序顯示。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
-            )
-        }
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            // ---- 區塊一：路線 ----
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Route, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(6.dp))
+                Text("路線（${items.size}）", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+            }
+            if (items.isEmpty()) {
+                Text(
+                    "還沒有最愛的路線。查詢後點結果頁右上角的愛心，就會加到這裡。",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            } else {
+                Text(
+                    "長按右側把手可拖曳排序；下方標籤可設定桌面 Widget 依政府辦公日曆自動切換。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             items.forEach { f ->
                 val isDragging = dragging == f.id
+                val curRule = WidgetRule.parse(f.widgetRule)
                 Surface(
                     onClick = { vm.searchRoute(f.originId, f.destId) },
                     shape = RoundedCornerShape(12.dp),
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                     shadowElevation = if (isDragging) 8.dp else 2.dp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(64.dp)
                         .zIndex(if (isDragging) 1f else 0f)
                         .graphicsLayer { translationY = if (isDragging) offset else 0f },
                 ) {
-                    Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("${f.originName} → ${f.destName}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                        IconButton(onClick = { vm.removeFavorite(f.id) }) { Icon(Icons.Outlined.Delete, "從我的最愛移除") }
-                        Icon(
-                            Icons.Filled.DragHandle,
-                            "拖曳排序",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .padding(12.dp)
-                                .pointerInput(f.id) {
-                                    detectDragGesturesAfterLongPress(
-                                        onDragStart = { dragging = f.id; offset = 0f },
-                                        onDrag = { change, amount ->
-                                            change.consume()
-                                            offset += amount.y
-                                            val from = items.indexOfFirst { it.id == f.id }
-                                            val to = when {
-                                                offset > rowPx / 2 && from < items.lastIndex -> from + 1
-                                                offset < -rowPx / 2 && from > 0 -> from - 1
-                                                else -> from
-                                            }
-                                            if (to != from) {
-                                                val next = items.toList().moved(from, to)
-                                                items.clear()
-                                                items.addAll(next)
-                                                offset -= if (to > from) rowPx else -rowPx
-                                            }
-                                        },
-                                        onDragEnd = {
-                                            dragging = null
-                                            offset = 0f
-                                            vm.reorderFavorites(items.map { it.id })
-                                        },
-                                        onDragCancel = { dragging = null; offset = 0f },
-                                    )
-                                },
-                        )
-                        Spacer(Modifier.width(4.dp))
+                    Column(Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Favorite, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.secondary)
+                            Spacer(Modifier.width(8.dp))
+                            Text("${f.originName} → ${f.destName}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            IconButton(onClick = { vm.removeFavorite(f.id) }) { Icon(Icons.Outlined.Delete, "從我的最愛移除") }
+                            Icon(
+                                Icons.Filled.DragHandle,
+                                "拖曳排序",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .padding(10.dp)
+                                    .pointerInput(f.id) {
+                                        detectDragGesturesAfterLongPress(
+                                            onDragStart = { dragging = f.id; offset = 0f },
+                                            onDrag = { change, amount ->
+                                                change.consume()
+                                                offset += amount.y
+                                                val from = items.indexOfFirst { it.id == f.id }
+                                                val to = when {
+                                                    offset > rowPx / 2 && from < items.lastIndex -> from + 1
+                                                    offset < -rowPx / 2 && from > 0 -> from - 1
+                                                    else -> from
+                                                }
+                                                if (to != from) {
+                                                    val next = items.toList().moved(from, to)
+                                                    items.clear()
+                                                    items.addAll(next)
+                                                    offset -= if (to > from) rowPx else -rowPx
+                                                }
+                                            },
+                                            onDragEnd = {
+                                                dragging = null
+                                                offset = 0f
+                                                vm.reorderFavorites(items.map { it.id })
+                                            },
+                                            onDragCancel = { dragging = null; offset = 0f },
+                                        )
+                                    },
+                            )
+                        }
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(end = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Widget：", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            listOf(
+                                WidgetRule.EVE_OF_HOLIDAY,
+                                WidgetRule.LAST_DAY_OF_HOLIDAY,
+                                WidgetRule.WORKDAY,
+                                WidgetRule.ALWAYS,
+                                WidgetRule.NONE,
+                            ).forEach { rule ->
+                                FilterChip(
+                                    selected = curRule == rule,
+                                    onClick = { vm.setFavoriteWidgetRule(f.id, rule) },
+                                    label = { Text(rule.label, style = MaterialTheme.typography.labelSmall) },
+                                )
+                            }
+                        }
                     }
                 }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            // ---- 區塊二：車次 ----
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Train, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "車次（${state.favoriteTrainStatuses.size}）",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            if (state.favoriteTrainStatuses.isEmpty()) {
+                Text(
+                    "還沒有最愛的車次。在班次結果頁或班次詳情頁點車次旁的愛心即可加入；同路線尚未發車的最愛車次會優先顯示在 Widget。",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            state.favoriteTrainStatuses.forEach { st ->
+                FavoriteTrainCard(
+                    status = st,
+                    state = state,
+                    onClick = { vm.openFavoriteTrain(st, twoPane) },
+                    onDelete = { vm.removeFavoriteTrain(st.favorite.id) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun FavoriteTrainCard(
+    status: FavoriteTrainStatus,
+    state: UiState,
+    onClick: () -> Unit,
+    onDelete: (() -> Unit)? = null,
+) {
+    val fav = status.favorite
+    val opt = status.option
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shadowElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            Modifier.padding(start = 14.dp, end = if (onDelete != null) 4.dp else 14.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "${fav.typeName.substringBefore("(")} ${fav.trainNo}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("${fav.originName} → ${fav.destName}", style = MaterialTheme.typography.bodyMedium)
+                }
+                if (opt == null) {
+                    Text(
+                        "今日未行駛",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.outline,
+                    )
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "${TimeParser.format(opt.journey.departure)} → ${TimeParser.format(opt.journey.arrival)}",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        DelayChip(state.live?.trains?.get(fav.trainNo))
+                    }
+                }
+            }
+            if (onDelete != null) {
+                IconButton(onClick = onDelete) { Icon(Icons.Outlined.Delete, "移除最愛車次") }
             }
         }
     }

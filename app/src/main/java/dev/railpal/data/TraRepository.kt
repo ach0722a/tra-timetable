@@ -7,7 +7,9 @@ import dev.railpal.data.db.AppDatabase
 import dev.railpal.data.db.FareEntity
 import dev.railpal.data.db.FavoriteEntity
 import dev.railpal.data.db.FavoriteStationEntity
+import dev.railpal.data.db.FavoriteTrainEntity
 import dev.railpal.data.db.HistoryEntity
+import dev.railpal.data.db.RouteUsageEntity
 import dev.railpal.data.db.StationEntity
 import dev.railpal.data.db.TripEntity
 import dev.railpal.data.mock.MockDataSource
@@ -16,15 +18,20 @@ import dev.railpal.data.tdx.TdxCallCounter
 import dev.railpal.data.tdx.TdxDataSource
 import dev.railpal.data.tdx.TdxFakeInterceptor
 import dev.railpal.data.tdx.TdxMapper
+import dev.railpal.domain.DayType
 import dev.railpal.domain.DelayMerger
 import dev.railpal.domain.FareClass
 import dev.railpal.domain.Journey
 import dev.railpal.domain.JourneyPlanner
 import dev.railpal.domain.Leg
+import dev.railpal.domain.SelectedWidgetRoute
 import dev.railpal.domain.Station
 import dev.railpal.domain.StopTime
+import dev.railpal.domain.TaiwanCalendar
 import dev.railpal.domain.TrainLive
 import dev.railpal.domain.Trip
+import dev.railpal.domain.WidgetRouteSelector
+import dev.railpal.domain.WidgetRule
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -60,8 +67,23 @@ data class SearchResult(
 enum class LoadState { LOADING, FAILED, READY }
 
 /** 常用路線的接下來幾班。只有當日時刻表確定沒有班次時，[confirmedNone] 才是 true。 */
-data class Upcoming(val options: List<JourneyOption>, val kind: TimetableKind, val dailyState: LoadState?) {
+data class Upcoming(
+    val options: List<JourneyOption>,
+    val kind: TimetableKind,
+    val dailyState: LoadState?,
+    val favoriteTrainNos: Set<String> = emptySet(),
+) {
     val confirmedNone: Boolean get() = options.isEmpty() && kind == TimetableKind.DAILY
+}
+
+/** 最愛車次今日運行狀態：[option] 為 null 表示該車次「今日未行駛」。 */
+data class FavoriteTrainStatus(
+    val favorite: FavoriteTrainEntity,
+    val option: JourneyOption?,
+    val timetableKind: TimetableKind,
+    val dailyState: LoadState?,
+) {
+    val notRunningToday: Boolean get() = option == null
 }
 
 data class LiveSnapshot(val trains: Map<String, TrainLive>, val fetchedAt: Long, val error: String?)
@@ -81,8 +103,16 @@ class TraRepository(private val context: Context) {
     val favorites = Favorites(favoriteDao)
     private val favoriteStationDao = db.favoriteStations()
     val favoriteStations = FavoriteStations(favoriteStationDao)
+    private val favoriteTrainDao = db.favoriteTrains()
+    val favoriteTrains = FavoriteTrains(favoriteTrainDao)
+    private val routeUsageDao = db.routeUsage()
+    val routeLearner = RouteLearner(routeUsageDao)
     val credentials = CredentialStore(context)
     val settings = SettingsStore(context)
+
+    /** 中華民國政府行政機關辦公日曆表（內建 2026–2027，支援 filesDir 每年更新覆蓋）。 */
+    @Volatile var calendar: TaiwanCalendar = loadCalendar()
+        private set
 
     /** 背景下載（當日時刻表、預抓）用；不綁畫面，畫面關掉也會把已排隊的請求做完。 */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -144,6 +174,25 @@ class TraRepository(private val context: Context) {
 
     private fun readAsset(path: String): String? =
         runCatching { context.assets.open(path).bufferedReader().use { it.readText() } }.getOrNull()
+
+    private fun loadCalendar(): TaiwanCalendar {
+        val base = TaiwanCalendar.parse(readAsset(TaiwanCalendar.ASSET_PATH))
+        val overrideFile = File(context.filesDir, TaiwanCalendar.ASSET_PATH)
+        if (!overrideFile.exists()) return base
+        val extra = runCatching { TaiwanCalendar.parse(overrideFile.readText()) }.getOrNull() ?: return base
+        return base.merge(extra)
+    }
+
+    /** 預留每年更新政府辦公日曆表：合併新年度並持久化至 filesDir。 */
+    suspend fun updateCalendar(newYearCalendar: TaiwanCalendar) = withContext(Dispatchers.IO) {
+        val merged = calendar.merge(newYearCalendar)
+        val file = File(context.filesDir, TaiwanCalendar.ASSET_PATH)
+        file.parentFile?.mkdirs()
+        file.writeText(merged.toJson())
+        calendar = merged
+    }
+
+    fun dayType(date: LocalDate = now().toLocalDate()): DayType = calendar.classify(date)
 
     /** debug 建置可用 -Ptdx.fake=429|replay 換成不連網的假 TDX（不用掉真實配額）。 */
     private fun tdxClient(): OkHttpClient {
@@ -459,13 +508,24 @@ class TraRepository(private val context: Context) {
     // ---- 搜尋歷史 / 常用路線 ----
     fun history(): Flow<List<HistoryEntity>> = historyDao.observeAll()
 
-    // ---- 我的最愛 ----
+    // ---- 我的最愛（路線＋車次）----
     fun favoritesFlow(): Flow<List<FavoriteEntity>> = favoriteDao.observeAll()
 
-    /** 第一次啟動時預設把 新竹 → 花壇 加入我的最愛（舊版的常用路線由資料庫遷移搬過來）。 */
+    fun favoriteTrainsFlow(): Flow<List<FavoriteTrainEntity>> = favoriteTrainDao.observeAll()
+
+    fun routeUsageFlow(): Flow<List<RouteUsageEntity>> = routeUsageDao.observeAll()
+
+    /**
+     * 第一次啟動時預設加入：
+     * - 新竹 → 花壇（Widget 規則：放假前一天）
+     * - 花壇 → 新竹（Widget 規則：放假最後一天）
+     */
     suspend fun seedDefaults() {
         if (settings.seeded()) return
-        if (favoriteDao.all().isEmpty()) favorites.add(DEFAULT_ORIGIN, "新竹", DEFAULT_DEST, "花壇")
+        if (favoriteDao.all().isEmpty()) {
+            favorites.add(DEFAULT_ORIGIN, "新竹", DEFAULT_DEST, "花壇", WidgetRule.EVE_OF_HOLIDAY)
+            favorites.add(DEFAULT_DEST, "花壇", DEFAULT_ORIGIN, "新竹", WidgetRule.LAST_DAY_OF_HOLIDAY)
+        }
         settings.markSeeded()
     }
 
@@ -475,16 +535,35 @@ class TraRepository(private val context: Context) {
         settings.markStationsSeeded()
     }
 
-    suspend fun recordSearch(o: Station, d: Station) =
-        historyDao.record(o.id, o.name, d.id, d.name, System.currentTimeMillis(), HISTORY_KEEP)
+    suspend fun recordSearch(o: Station, d: Station) {
+        val ts = System.currentTimeMillis()
+        historyDao.record(o.id, o.name, d.id, d.name, ts, HISTORY_KEEP)
+        routeLearner.record(dayType(), o.id, o.name, d.id, d.name, ts)
+    }
 
     suspend fun toggleFavorite(o: Station, d: Station): Boolean = favorites.toggle(o.id, o.name, d.id, d.name)
 
-    suspend fun addFavorite(oId: String, oName: String, dId: String, dName: String) = favorites.add(oId, oName, dId, dName)
+    suspend fun addFavorite(oId: String, oName: String, dId: String, dName: String, rule: WidgetRule = WidgetRule.NONE) =
+        favorites.add(oId, oName, dId, dName, rule)
+
+    suspend fun setFavoriteWidgetRule(id: Long, rule: WidgetRule) = favorites.setWidgetRule(id, rule)
 
     suspend fun removeFavorite(id: Long) = favorites.removeById(id)
 
     suspend fun reorderFavorites(ids: List<Long>) = favorites.reorder(ids)
+
+    suspend fun toggleFavoriteTrain(
+        trainNo: String,
+        typeName: String,
+        originId: String,
+        originName: String,
+        destId: String,
+        destName: String,
+    ): Boolean = favoriteTrains.toggle(trainNo, typeName, originId, originName, destId, destName)
+
+    suspend fun removeFavoriteTrain(id: Long) = favoriteTrains.removeById(id)
+
+    suspend fun clearAutoLearning() = routeLearner.clear()
 
     /** 刪除單筆搜尋歷史。 */
     suspend fun deleteHistory(id: Long) = historyDao.delete(id)
@@ -492,21 +571,75 @@ class TraRepository(private val context: Context) {
     /** 全部清除搜尋歷史（我的最愛不受影響）。 */
     suspend fun clearHistory() = historyDao.deleteAll()
 
-    /** Widget 顯示我的最愛前兩條；沒有最愛時用最近一筆搜尋。 */
-    suspend fun widgetRoutes(): List<RouteRef> =
-        favoriteDao.all().map { it.toRoute() }.ifEmpty { historyDao.top(1).map { RouteRef(it.originId, it.originName, it.destId, it.destName) } }
+    /** 依今日日期類型、路線規則、上班日預設路線與自動學習選出 Widget 要顯示的路線（純本機，0 API 呼叫）。 */
+    suspend fun selectedWidgetRoutes(dayType: DayType = dayType()): List<SelectedWidgetRoute> {
+        val st = settings.current()
+        val favs = favoriteDao.all()
+        val learned = routeLearner.forDayType(dayType)
+        val hist = historyDao.top(2).map { RouteRef(it.originId, it.originName, it.destId, it.destName) }
+        return WidgetRouteSelector.select(
+            dayType = dayType,
+            favorites = favs,
+            workdayDefault = st.workdayDefaultRoute,
+            workdayDefaultCustomized = st.workdayCustomized,
+            learnedForDayType = learned,
+            fallbackHistory = hist,
+            maxRoutes = 2,
+        )
+    }
 
-    /** 某路線從現在起的接下來幾班（考慮誤點：表定已過但誤點後尚未開出的車也列入）。只用本機資料。 */
-    suspend fun upcoming(originId: String, destId: String, count: Int, live: LiveSnapshot? = null): Upcoming {
+    /** Widget 顯示路線（向後相容介面）。 */
+    suspend fun widgetRoutes(): List<RouteRef> = selectedWidgetRoutes().map { it.route }
+
+    /** 計算每個最愛車次的今日班次狀態；當日無該車次或未停靠起訖站時 option 為 null（「今日未行駛」）。 */
+    suspend fun favoriteTrainStatuses(
+        trains: List<FavoriteTrainEntity>,
+        date: LocalDate = now().toLocalDate(),
+    ): List<FavoriteTrainStatus> {
+        if (trains.isEmpty()) return emptyList()
+        val view = localTimetable(date, fetchPriority = null)
+        val byNo = view.trips.associateBy { it.trainNo }
+        val dState = dailyStates.value[date]
+        return trains.map { fav ->
+            val trip = byNo[fav.trainNo]
+            val opt = trip?.let { t ->
+                val fromIdx = t.indexOf(fav.originId)
+                val toIdx = t.indexOf(fav.destId)
+                if (fromIdx >= 0 && toIdx > fromIdx) {
+                    val fare = cachedFareTable(fav.originId, fav.destId)?.get(t.fareClass)
+                    JourneyOption(Journey(listOf(Leg(t, fromIdx, toIdx))), fare)
+                } else null
+            }
+            FavoriteTrainStatus(fav, opt, view.kind, dState)
+        }
+    }
+
+    /**
+     * 某路線從現在起的接下來幾班（考慮誤點：表定已過但誤點後尚未開出的車也列入）。只用本機資料。
+     * 若 [prioritizeFavorites] 為 true，同路線尚未發車的最愛車次優先排在最前面。
+     */
+    suspend fun upcoming(
+        originId: String,
+        destId: String,
+        count: Int,
+        live: LiveSnapshot? = null,
+        prioritizeFavorites: Boolean = true,
+    ): Upcoming {
         val n = now()
         val nowMin = n.hour * 60 + n.minute
         val res = search(originId, destId, n.toLocalDate(), withFares = false)
         val trains = live?.trains ?: emptyMap()
-        val list = res.options.filter { o ->
+        val remaining = res.options.filter { o ->
             val first = o.journey.legs.first()
             first.departure + (trains[first.trip.trainNo]?.delayMinutes ?: 0) >= nowMin
-        }.take(count)
-        return Upcoming(list, res.kind, dailyStates.value[n.toLocalDate()])
+        }
+        val favNos = if (prioritizeFavorites) favoriteTrains.trainNosForRoute(originId, destId) else emptySet()
+        val list = if (favNos.isNotEmpty()) {
+            WidgetRouteSelector.prioritizeFavoriteTrains(remaining, favNos, count)
+        } else {
+            remaining.take(count)
+        }
+        return Upcoming(list, res.kind, dailyStates.value[n.toLocalDate()], favNos)
     }
 }
 

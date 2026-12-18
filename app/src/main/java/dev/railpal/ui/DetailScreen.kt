@@ -19,6 +19,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Train
 import androidx.compose.material3.Button
@@ -32,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,12 +80,39 @@ fun DetailScreen(
     val isToday = (state.result?.date ?: now.toLocalDate()) == now.toLocalDate()
     val nowMin = if (isToday) now.hour * 60 + now.minute else null
     val slack = DelayMerger.transferSlack(j, live) { TraRepository.transferOverrides[it] ?: vm.settings.value.minTransfer }
+    val favTrains by vm.favoriteTrains.collectAsState()
+    val directLeg = if (j.isDirect) j.legs.first() else null
+    val directIsFav = directLeg != null && favTrains.any {
+        it.trainNo == directLeg.trip.trainNo && it.originId == directLeg.from.stationId && it.destId == directLeg.to.stationId
+    }
 
     Column(modifier) {
         TopAppBar(
             title = { Text("班次詳情") },
             navigationIcon = {
                 if (showBack) IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
+            },
+            actions = {
+                if (directLeg != null) {
+                    IconButton(
+                        onClick = {
+                            vm.toggleFavoriteTrain(
+                                trainNo = directLeg.trip.trainNo,
+                                typeName = directLeg.trip.typeName,
+                                originId = directLeg.from.stationId,
+                                originName = names[directLeg.from.stationId] ?: directLeg.from.stationId,
+                                destId = directLeg.to.stationId,
+                                destName = names[directLeg.to.stationId] ?: directLeg.to.stationId,
+                            )
+                        },
+                    ) {
+                        Icon(
+                            if (directIsFav) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                            if (directIsFav) "從最愛車次移除" else "加入最愛車次",
+                            tint = if (directIsFav) RailColors.late else MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
             },
         )
         LazyColumn(contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -116,7 +146,25 @@ fun DetailScreen(
                 }
             }
             j.legs.forEachIndexed { i, leg ->
-                item(key = "leg$i") { LegCard(leg, live[leg.trip.trainNo], names, nowMin) }
+                val legFav = favTrains.any {
+                    it.trainNo == leg.trip.trainNo && it.originId == leg.from.stationId && it.destId == leg.to.stationId
+                }
+                item(key = "leg$i") {
+                    LegCard(
+                        leg, live[leg.trip.trainNo], names, nowMin,
+                        isFavoriteTrain = legFav,
+                        onToggleFavoriteTrain = {
+                            vm.toggleFavoriteTrain(
+                                trainNo = leg.trip.trainNo,
+                                typeName = leg.trip.typeName,
+                                originId = leg.from.stationId,
+                                originName = names[leg.from.stationId] ?: leg.from.stationId,
+                                destId = leg.to.stationId,
+                                destName = names[leg.to.stationId] ?: leg.to.stationId,
+                            )
+                        },
+                    )
+                }
                 if (i < j.legs.lastIndex) {
                     item(key = "tr$i") { TransferRow(names[leg.to.stationId] ?: "", j.waits[i], slack[i]) }
                 }
@@ -144,7 +192,14 @@ private fun TransferRow(station: String, wait: Int, slack: Int) {
 }
 
 @Composable
-private fun LegCard(leg: Leg, live: TrainLive?, names: Map<String, String>, nowMin: Int?) {
+private fun LegCard(
+    leg: Leg,
+    live: TrainLive?,
+    names: Map<String, String>,
+    nowMin: Int?,
+    isFavoriteTrain: Boolean,
+    onToggleFavoriteTrain: () -> Unit,
+) {
     var expanded by remember { mutableStateOf(false) }
     val est = DelayMerger.estimate(leg.trip, live, nowMin)
     ElevatedCard(Modifier.fillMaxWidth()) {
@@ -157,6 +212,13 @@ private fun LegCard(leg: Leg, live: TrainLive?, names: Map<String, String>, nowM
                     modifier = Modifier.weight(1f),
                 )
                 DelayChip(live)
+                IconButton(onClick = onToggleFavoriteTrain, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        if (isFavoriteTrain) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                        if (isFavoriteTrain) "從最愛車次移除" else "加入最愛車次",
+                        tint = if (isFavoriteTrain) RailColors.late else MaterialTheme.colorScheme.outline,
+                    )
+                }
             }
             Text(
                 live?.let { "目前位置：${it.positionText}" + (it.updatedAt?.let { u -> "（${java.time.ZonedDateTime.ofInstant(u, TraRepository.zone).toLocalTime().withNano(0)} 更新）" } ?: "") }
