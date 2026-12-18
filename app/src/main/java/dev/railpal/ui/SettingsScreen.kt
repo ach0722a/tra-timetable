@@ -98,7 +98,7 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modif
                         }
                         Switch(checked = settings.forceMock, onCheckedChange = vm::setForceMock)
                     }
-                    Text("目前來源：${if (state.mock) "示範資料" else "TDX"}", style = MaterialTheme.typography.bodySmall)
+                    Text("目前來源：${if (!state.sourceReady) "載入中…" else if (state.mock) "示範資料" else "TDX"}", style = MaterialTheme.typography.bodySmall)
                     Text(
                         "最近一次時刻表更新：" + (lastSync?.let {
                             ZonedDateTime.ofInstant(Instant.ofEpochMilli(it.fetchedAt), TraRepository.zone)

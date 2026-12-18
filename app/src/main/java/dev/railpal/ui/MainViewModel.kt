@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -55,8 +56,12 @@ data class UiState(
     val error: String? = null,
     val selected: JourneyOption? = null,
     val live: LiveSnapshot? = null,
-    val mock: Boolean = true,
+    /** 金鑰／資料來源判斷完成前為 false：此時顯示載入中，不顯示示範資料橫幅。 */
+    val sourceReady: Boolean = false,
+    val mock: Boolean = false,
     val keySource: String = "",
+    /** 結果頁的票價還在背景查詢（快取沒有、可能在排隊等 TDX 限流）。 */
+    val faresPending: Boolean = false,
     val pinned: List<PinnedSummary> = emptyList(),
     val boardStation: Station? = null,
     val board: List<BoardEntry> = emptyList(),
@@ -106,6 +111,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             repo.seedDefaults()
             reloadSource().join()
             startLiveLoop()
+            prefetchPinnedFares()
         }
         viewModelScope.launch { history.collect { refreshPinned() } }
     }
@@ -123,6 +129,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { s ->
                 s.copy(
                     stations = stations,
+                    sourceReady = true,
                     mock = mock,
                     keySource = keySource,
                     origin = s.origin?.let { o -> stations.firstOrNull { it.id == o.id } }
@@ -133,9 +140,42 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
         } catch (e: DataSourceException) {
-            _state.update { it.copy(mock = mock, keySource = keySource, error = e.message) }
+            _state.update { it.copy(sourceReady = true, mock = mock, keySource = keySource, error = e.message) }
         }
         refreshPinned()
+    }
+
+    /** 常用路線的票價先在背景排隊查好寫進快取，之後查時刻表就直接有票價。 */
+    private fun prefetchPinnedFares() = viewModelScope.launch {
+        repo.history().first().filter { it.pinned }.forEach { r -> runCatching { repo.fareTable(r.originId, r.destId) } }
+    }
+
+    private var fareJob: Job? = null
+
+    /** 結果沒有票價（快取沒有）時在背景查；被限流會排隊重試，查到後更新同一份結果。 */
+    private fun fillFares(res: SearchResult) {
+        fareJob?.cancel()
+        if (res.options.none { it.fare == null }) {
+            _state.update { it.copy(faresPending = false) }
+            return
+        }
+        _state.update { it.copy(faresPending = true) }
+        fareJob = viewModelScope.launch {
+            val od = runCatching { repo.fareTable(res.originId, res.destId) }.getOrNull()
+            _state.update { st ->
+                val cur = st.result
+                if (cur == null || cur.originId != res.originId || cur.destId != res.destId || cur.date != res.date) {
+                    st
+                } else {
+                    val priced = repo.withFares(cur, od)
+                    st.copy(
+                        result = priced,
+                        faresPending = false,
+                        selected = st.selected?.let { sel -> priced.options.firstOrNull { it.journey.key == sel.journey.key } ?: sel },
+                    )
+                }
+            }
+        }
     }
 
     private fun startLiveLoop() {
@@ -213,6 +253,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         autoTransfer = st.transferMode == TransferMode.DIRECT && res.options.none { it.journey.isDirect },
                     )
                 }
+                fillFares(res)
             } catch (e: DataSourceException) {
                 _state.update { it.copy(searching = false, error = e.message) }
             }

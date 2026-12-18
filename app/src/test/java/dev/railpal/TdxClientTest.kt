@@ -1,6 +1,7 @@
 package dev.railpal
 
 import dev.railpal.data.DataSourceException
+import dev.railpal.data.RateLimitedException
 import dev.railpal.data.tdx.RateLimiter
 import dev.railpal.data.tdx.TdxCredentials
 import dev.railpal.data.tdx.TdxDataSource
@@ -208,5 +209,53 @@ class TdxClientTest {
             assertTrue(e.message!!.contains("上限"))
         }
         assertEquals(2, apiCalls.get())
+    }
+
+    @Test fun rateLimitErrorsAreRetryable() = runTest {
+        // 本機限流器排不到 → RateLimitedException
+        val src = source(limiter = RateLimiter(1, 60_000, 0, clock = { now }))
+        src.stations()
+        try {
+            src.stations()
+            fail()
+        } catch (e: RateLimitedException) {
+            assertTrue(e.message!!.contains("上限"))
+        }
+        // 伺服器回 429 → 也是 RateLimitedException
+        apiStatus = 429
+        try {
+            source().stations()
+            fail()
+        } catch (e: RateLimitedException) {
+            assertFalse(e.message!!.contains(secret))
+        }
+    }
+
+    @Test fun limiterWaitLimitCanBeExtendedForQueuedCalls() = runTest {
+        var clock = 0L
+        val sleeps = ArrayList<Long>()
+        val limiter = RateLimiter(maxCalls = 1, window = 60_000, maxWait = 20_000, clock = { clock }, sleeper = { sleeps += it; clock += it })
+        limiter.acquire()
+        clock = 5_000
+        try {
+            limiter.acquire() // 要等 55 秒 > 預設 20 秒
+            fail()
+        } catch (e: RateLimitedException) {
+        }
+        limiter.acquire(TdxDataSource.FARE_MAX_WAIT_MS) // 票價願意排隊：等到下一個視窗
+        assertEquals(listOf(55_000L), sleeps)
+    }
+
+    @Test fun faresQueueBehindLimiterInsteadOfFailing() = runTest {
+        var clock = 0L
+        val sleeps = ArrayList<Long>()
+        val limiter = RateLimiter(maxCalls = 2, window = 60_000, maxWait = 0, clock = { clock }, sleeper = { sleeps += it; clock += it })
+        val src = source(limiter = limiter)
+        src.stations()
+        src.stations()
+        // stationsBody 不是票價格式，結果為空 map；重點是沒有丟出限流錯誤，而是等了下一個視窗
+        src.fares("1210", "3370")
+        assertEquals(listOf(60_000L), sleeps)
+        assertEquals(3, apiCalls.get())
     }
 }

@@ -1,6 +1,7 @@
 package dev.railpal.data.tdx
 
 import dev.railpal.data.DataSourceException
+import dev.railpal.data.RateLimitedException
 import dev.railpal.data.TraDataSource
 import dev.railpal.domain.FareClass
 import dev.railpal.domain.LiveEntry
@@ -42,12 +43,13 @@ class RateLimiter(
     private val lock = Mutex()
     private val stamps = ArrayDeque<Long>()
 
-    suspend fun acquire() = lock.withLock {
+    /** [waitLimit] 可覆寫預設的最長等待（例如票價願意排隊等下一個視窗）。 */
+    suspend fun acquire(waitLimit: Long = maxWait) = lock.withLock {
         var now = clock()
         while (stamps.isNotEmpty() && now - stamps.first() >= window) stamps.removeFirst()
         if (stamps.size >= maxCalls) {
             val wait = window - (now - stamps.first())
-            if (wait > maxWait) throw DataSourceException("TDX 呼叫次數已達上限（每分鐘 $maxCalls 次），請稍後再試")
+            if (wait > waitLimit) throw RateLimitedException("TDX 呼叫次數已達上限（每分鐘 $maxCalls 次），請稍後再試")
             sleeper(wait)
             now = clock()
             while (stamps.isNotEmpty() && now - stamps.first() >= window) stamps.removeFirst()
@@ -88,7 +90,7 @@ class TdxDataSource(
         TdxMapper.liveBoard(get("TrainLiveBoard?\$format=JSON"))
 
     override suspend fun fares(originId: String, destId: String): Map<FareClass, Int> =
-        TdxMapper.fares(get("ODFare/$originId/to/$destId?\$format=JSON"))
+        TdxMapper.fares(get("ODFare/$originId/to/$destId?\$format=JSON", waitLimit = FARE_MAX_WAIT_MS))
 
     fun invalidateToken() {
         token = null
@@ -121,8 +123,8 @@ class TdxDataSource(
         t.accessToken
     }
 
-    private suspend fun get(path: String): String {
-        limiter.acquire()
+    private suspend fun get(path: String, waitLimit: Long? = null): String {
+        if (waitLimit != null) limiter.acquire(waitLimit) else limiter.acquire()
         try {
             return execute(apiRequest(path, accessToken()))
         } catch (e: TdxHttpException) {
@@ -130,7 +132,7 @@ class TdxDataSource(
         }
         // 401：token 可能被撤銷或過期，重新取得後只重試一次
         tokenLock.withLock { invalidateToken() }
-        limiter.acquire()
+        if (waitLimit != null) limiter.acquire(waitLimit) else limiter.acquire()
         return try {
             execute(apiRequest(path, accessToken()))
         } catch (e: TdxHttpException) {
@@ -143,10 +145,11 @@ class TdxDataSource(
         .header("Authorization", "Bearer $bearer")
         .build()
 
-    private fun friendly(e: TdxHttpException) = DataSourceException(
+    private fun friendly(e: TdxHttpException): DataSourceException = if (e.code == 429) {
+        RateLimitedException("TDX 呼叫次數已達上限，請稍後再試")
+    } else DataSourceException(
         when (e.code) {
             401, 403 -> "TDX 拒絕存取（HTTP ${e.code}），請檢查金鑰"
-            429 -> "TDX 呼叫次數已達上限，請稍後再試"
             in 500..599 -> "TDX 伺服器暫時無法使用（HTTP ${e.code}）"
             else -> "TDX 查詢失敗（HTTP ${e.code}）"
         },
@@ -170,6 +173,9 @@ class TdxDataSource(
 
         /** token 到期前 10 分鐘就視為過期，避免邊界時間失效。 */
         const val TOKEN_MARGIN_MS = 10 * 60 * 1000L
+
+        /** 票價不急：願意在本機限流器排隊等到下一個一分鐘視窗。 */
+        const val FARE_MAX_WAIT_MS = 65_000L
 
         val defaultClient: OkHttpClient by lazy {
             OkHttpClient.Builder()

@@ -91,7 +91,7 @@ fun HomeScreen(
             title = {
                 Column {
                     Text(stringResource(R.string.app_name), fontWeight = FontWeight.Bold)
-                    Text(state.keySource, style = MaterialTheme.typography.labelSmall)
+                    Text(if (state.sourceReady) state.keySource else "載入中…", style = MaterialTheme.typography.labelSmall)
                 }
             },
             colors = TopAppBarDefaults.topAppBarColors(
@@ -102,7 +102,7 @@ fun HomeScreen(
             actions = { IconButton(onClick = vm::openSettings) { Icon(Icons.Outlined.Settings, "設定") } },
         )
         LazyColumn(contentPadding = PaddingValues(16.dp, 12.dp, 16.dp, 32.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (state.mock) item { MockBanner(true, Modifier.fillMaxWidth()) }
+            if (state.sourceReady && state.mock) item { MockBanner(true, Modifier.fillMaxWidth()) }
             item {
                 Row(verticalAlignment = Alignment.Bottom) {
                     StationButton("出發", state.origin?.name, Modifier.weight(1f)) { picking = Picking.ORIGIN }

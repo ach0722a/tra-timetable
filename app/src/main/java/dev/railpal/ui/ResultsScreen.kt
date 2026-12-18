@@ -78,6 +78,10 @@ fun rowStatus(o: JourneyOption, live: TrainLive?, isToday: Boolean, nowMin: Int)
     }
 }
 
+/** 票價欄：有票價顯示 $N（轉乘估算加「約」）；背景查價中顯示「查價中」；查不到才是「—」。 */
+fun fareLabel(o: JourneyOption, faresPending: Boolean): String =
+    o.fare?.let { (if (o.fareApprox) "約" else "") + "$$it" } ?: if (faresPending) "查價中" else "—"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ResultsScreen(
@@ -138,7 +142,7 @@ fun ResultsScreen(
                     IconButton(onClick = { showFilter = true }) { Icon(Icons.Default.FilterList, "篩選") }
                 },
             )
-            if (state.mock) MockBanner(true, Modifier.fillMaxWidth().padding(8.dp))
+            if (state.sourceReady && state.mock) MockBanner(true, Modifier.fillMaxWidth().padding(8.dp))
             state.live?.error?.let {
                 Text("即時資料：$it", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             }
@@ -157,7 +161,7 @@ fun ResultsScreen(
                 itemsIndexed(list, key = { _, o -> o.journey.key }) { _, o ->
                     val st = rowStatus(o, live[o.journey.legs.first().trip.trainNo], isToday, nowMin)
                     ResultRow(
-                        o, names, st,
+                        o, names, st, state.faresPending,
                         selected = twoPane && state.selected?.journey?.key == o.journey.key,
                         onClick = { vm.select(o, twoPane) },
                     )
@@ -193,7 +197,7 @@ fun ResultsScreen(
 }
 
 @Composable
-private fun ResultRow(o: JourneyOption, names: Map<String, String>, st: RowStatus, selected: Boolean, onClick: () -> Unit) {
+private fun ResultRow(o: JourneyOption, names: Map<String, String>, st: RowStatus, faresPending: Boolean, selected: Boolean, onClick: () -> Unit) {
     val j = o.journey
     val faded = st.gone
     val main = if (faded) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface
@@ -243,7 +247,7 @@ private fun ResultRow(o: JourneyOption, names: Map<String, String>, st: RowStatu
             modifier = Modifier.width(64.dp),
         )
         Text(
-            o.fare?.let { (if (o.fareApprox) "約" else "") + "$$it" } ?: "—",
+            fareLabel(o, faresPending),
             color = if (faded) main else MaterialTheme.colorScheme.secondary,
             fontSize = 16.sp,
             fontWeight = FontWeight.Bold,

@@ -171,55 +171,39 @@ class TraRepository(context: Context) {
             while (searchCache.size > 20) searchCache.remove(searchCache.keys.first())
         }
         if (!withFares) return base
-        val od = fareTable(originId, destId)
-        val priced = base.options.map { o ->
-            val j = o.journey
-            if (j.isDirect) {
-                o.copy(fare = od?.get(j.legs[0].trip.fareClass))
-            } else {
-                // TDX 每分鐘只能呼叫 5 次：轉乘不逐段查價，以起訖站票價、各段最高車種估算
-                val cls = j.legs.minOf { it.trip.fareClass.ordinal }.let { FareClass.entries[it] }
-                o.copy(fare = od?.get(cls), fareApprox = true)
-            }
-        }
-        return base.copy(options = priced)
+        // 查時刻表時只讀票價快取，不等 API；快取沒有時由呼叫端在背景 fareTable() 補上
+        return withFares(base, cachedFareTable(originId, destId))
     }
 
     suspend fun minTransfer(stationId: String): Int =
         transferOverrides[stationId] ?: settings.current().minTransfer
 
-    private val fareMemo = HashMap<String, Map<FareClass, Int>?>()
+    val fares = FareFetcher(
+        readCache = { src, o, d ->
+            dao.fare(src, o, d)?.takeIf { System.currentTimeMillis() - it.fetchedAt < FARE_TTL_MS }?.let { c ->
+                buildMap {
+                    c.express?.let { put(FareClass.EXPRESS, it) }
+                    c.chukuang?.let { put(FareClass.CHUKUANG, it) }
+                    c.local?.let { put(FareClass.LOCAL, it) }
+                }
+            }
+        },
+        writeCache = { src, o, d, f ->
+            dao.insertFare(FareEntity(src, o, d, f[FareClass.EXPRESS], f[FareClass.CHUKUANG], f[FareClass.LOCAL], System.currentTimeMillis()))
+        },
+    )
 
+    /** 只讀快取（記憶體／30 天本機快取），不呼叫 API。 */
+    suspend fun cachedFareTable(o: String, d: String): Map<FareClass, Int>? = fares.cached(source().sourceId, o, d)
+
+    /** 快取優先；沒有才打一次 ODFare，被限流時排隊稍後重試。可能要等一分鐘以上，請在背景呼叫。 */
     suspend fun fareTable(o: String, d: String): Map<FareClass, Int>? {
         val src = source()
-        val memoKey = "${src.sourceId}/$o/$d"
-        if (fareMemo.containsKey(memoKey)) return fareMemo[memoKey]
-        val cached = dao.fare(src.sourceId, o, d)
-        val result: Map<FareClass, Int>? =
-            if (cached != null && System.currentTimeMillis() - cached.fetchedAt < FARE_TTL_MS) {
-                buildMap {
-                    cached.express?.let { put(FareClass.EXPRESS, it) }
-                    cached.chukuang?.let { put(FareClass.CHUKUANG, it) }
-                    cached.local?.let { put(FareClass.LOCAL, it) }
-                }
-            } else {
-                val fetched = runCatching { src.fares(o, d) }.getOrNull()
-                if (!fetched.isNullOrEmpty()) {
-                    dao.insertFare(
-                        FareEntity(
-                            src.sourceId, o, d, fetched[FareClass.EXPRESS], fetched[FareClass.CHUKUANG], fetched[FareClass.LOCAL],
-                            System.currentTimeMillis(),
-                        ),
-                    )
-                } else {
-                    // 失敗不記憶，下次再試
-                    return null
-                }
-                fetched
-            }
-        fareMemo[memoKey] = result
-        return result
+        return fares.get(src.sourceId, o, d) { src.fares(o, d) }
     }
+
+    /** 把票價套進查詢結果（轉乘以起訖站票價、各段最高車種估算）。 */
+    fun withFares(res: SearchResult, od: Map<FareClass, Int>?): SearchResult = res.copy(options = priceOptions(res.options, od))
 
     /** 即時動態（全線一次取回，短暫快取）。失敗時沿用上一份資料並帶錯誤訊息，不會中斷查詢。 */
     suspend fun live(force: Boolean = false): LiveSnapshot = liveLock.withLock {
@@ -272,7 +256,7 @@ class TraRepository(context: Context) {
             searchCache.clear()
         }
         tripsCache = null
-        fareMemo.clear()
+        fares.clearMemo()
         liveLock.withLock { liveCache = null }
     }
 
@@ -331,3 +315,14 @@ class TraRepository(context: Context) {
 /** 金鑰優先順序：設定頁手動輸入（完整時）＞ 建置時內建；兩者都不完整則 null（改用示範資料）。 */
 fun chooseCredentials(manual: TdxCredentials?, builtIn: TdxCredentials?): TdxCredentials? =
     manual?.takeIf { it.isComplete } ?: builtIn?.takeIf { it.isComplete }
+
+/** TDX 每分鐘只能呼叫 5 次：轉乘不逐段查價，以起訖站票價、各段最高車種估算。 */
+fun priceOptions(options: List<JourneyOption>, od: Map<FareClass, Int>?): List<JourneyOption> = options.map { o ->
+    val j = o.journey
+    if (j.isDirect) {
+        o.copy(fare = od?.get(j.legs[0].trip.fareClass), fareApprox = false)
+    } else {
+        val cls = j.legs.minOf { it.trip.fareClass.ordinal }.let { FareClass.entries[it] }
+        o.copy(fare = od?.get(cls), fareApprox = true)
+    }
+}
