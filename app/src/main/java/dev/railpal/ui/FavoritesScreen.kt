@@ -257,11 +257,13 @@ fun FavoritesScreen(vm: MainViewModel, twoPane: Boolean = false, modifier: Modif
             onDismiss = { actionFavoriteTrain = null },
             onBook = {
                 actionFavoriteTrain = null
+                val bookDate = TraRepository.now().toLocalDate()
+                vm.recordPendingBooking(bookDate, fav.originId, fav.destId, fav.trainNo)
                 BookingLauncher.open(
                     ctx,
                     BookingInfo(
                         trainNo = fav.trainNo,
-                        date = TraRepository.now().toLocalDate(),
+                        date = bookDate,
                         originName = fav.originName,
                         destName = fav.destName,
                     ),

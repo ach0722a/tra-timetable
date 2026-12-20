@@ -29,7 +29,9 @@ class AutoBoardingMonitorWorker(context: Context, params: WorkerParameters) : Co
     override suspend fun doWork(): Result {
         val repo = RailPalApp.repo(applicationContext)
         if (repo.ridingStore.isRiding) return Result.success()
-        if (!repo.settings.current().autoDetectRiding) return Result.success()
+        val autoDetectEnabled = repo.settings.current().autoDetectRiding
+        val calendarCandidates = runCatching { repo.calendarRidingCandidates() }.getOrDefault(emptyList())
+        if (!autoDetectEnabled && calendarCandidates.isEmpty()) return Result.success()
         if (ContextCompat.checkSelfPermission(applicationContext, Manifest.permission.ACCESS_COARSE_LOCATION) !=
             PackageManager.PERMISSION_GRANTED
         ) {
@@ -37,7 +39,11 @@ class AutoBoardingMonitorWorker(context: Context, params: WorkerParameters) : Co
         }
 
         val nowMin = TraRepository.nowMinutes()
-        val candidates = runCatching { repo.ridingCandidates() }.getOrDefault(emptyList())
+        val candidates = if (autoDetectEnabled) {
+            runCatching { repo.ridingCandidates() }.getOrDefault(calendarCandidates)
+        } else {
+            calendarCandidates
+        }
         if (candidates.isEmpty()) return Result.success()
 
         val cachedLive = repo.cachedLive()?.trains.orEmpty()

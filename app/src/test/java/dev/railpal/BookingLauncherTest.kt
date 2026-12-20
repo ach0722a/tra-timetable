@@ -21,6 +21,16 @@ class BookingLauncherTest {
             "https://tip.railway.gov.tw/tra-tip-web/tip/tip001/tip121/query",
             BookingLauncher.WEB_BOOKING_URL,
         )
+        assertEquals(
+            "https://tip.railway.gov.tw/tra-tip-web/tip/tip001/tip115/query",
+            BookingLauncher.BOOKING_RECORD_WEB_URL,
+        )
+    }
+
+    @Test fun formatsBookingRecordCodeClipboardAndToastClearly() {
+        val code = BookingLauncher.formatBookingCodeClipboardText(" 1234567 ")
+        assertEquals("1234567", code)
+        assertEquals("已複製訂票代碼 1234567", BookingLauncher.formatBookingCodeToastMessage(code))
     }
 
     @Test fun formatsClipboardTextAndToastMessageClearly() {

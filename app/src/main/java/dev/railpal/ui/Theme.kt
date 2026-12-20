@@ -86,6 +86,9 @@ object RailColors {
     val onTime = Color(0xFF1A7A4A)
     val late = Color(0xFFC62828)
     val slightlyLate = Color(0xFF9A5800)
+    /** 「記得付款」醒目琥珀橘紅配色（對比度 > 6:1）。 */
+    val unpaidBg = Color(0xFFFFEDD5)
+    val unpaidText = Color(0xFF9A3412)
 
     /** 自強3000（EMU3000）專屬靛紫色，與白字對比 7.10:1，與一般自強紅／區間藍／莒光橘一眼區分。 */
     val trainEmu3000 = Color(0xFF6D28D9)

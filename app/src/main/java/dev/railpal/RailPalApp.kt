@@ -28,7 +28,9 @@ class RailPalApp : Application() {
         WidgetRefreshWorker.schedule(this)
         WidgetMidnightWorker.scheduleNext(this)
         appScope.launch {
-            val enabled = runCatching { repository.settings.current().autoDetectRiding }.getOrDefault(false)
+            val enabled = runCatching {
+                repository.settings.current().autoDetectRiding || repository.calendarRidingCandidates().isNotEmpty()
+            }.getOrDefault(false)
             AutoBoardingMonitorWorker.syncSchedule(this@RailPalApp, enabled)
         }
     }

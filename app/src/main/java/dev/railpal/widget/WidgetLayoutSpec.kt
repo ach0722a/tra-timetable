@@ -259,6 +259,14 @@ object WidgetThemeColors {
     val lateTextDay = Color(0xFFC62828)
     val lateTextNight = Color(0xFFFF8A8A)
 
+    // 行事曆預訂「即將搭乘」膠囊與「未付款」極簡標示（高對比）
+    val bookingBadgeBgDay = Color(0xFF0E7490)
+    val bookingBadgeBgNight = Color(0xFF1589A3)
+    val unpaidBgDay = Color(0xFFFFEDD5)
+    val unpaidBgNight = Color(0xFF4A2008)
+    val unpaidTextDay = Color(0xFF9A3412)
+    val unpaidTextNight = Color(0xFFFDBA74)
+
     // 車種膠囊配色（白字粗體膠囊，對比度皆 ≥ 4.5:1，與全 App RailColors 一致）
     val trainEmu3000 = Color(0xFF6D28D9)       // 自強3000（專屬靛紫）
     val trainExpress = Color(0xFFC62828)       // 自強（暖紅）

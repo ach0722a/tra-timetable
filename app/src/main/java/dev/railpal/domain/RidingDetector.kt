@@ -14,6 +14,7 @@ data class LocationSample(
 )
 
 enum class CandidateSource {
+    CALENDAR_BOOKING,
     SEARCH_HISTORY,
     FAVORITE_TRAIN,
     FAVORITE_ROUTE,
@@ -346,7 +347,8 @@ object RidingDetector {
         }
         val speedScore = speedNorm * 0.10
 
-        val totalScore = (routeScore + liveScore + timeScore + speedScore).coerceIn(0.0, 1.0)
+        val sourceBonus = if (cand.source == CandidateSource.CALENDAR_BOOKING) 0.04 else 0.0
+        val totalScore = (routeScore + liveScore + timeScore + speedScore + sourceBonus).coerceIn(0.0, 1.0)
         val alightingId = resolveDefaultAlightingStation(
             trip = cand.trip,
             originStationId = cand.originStationId,

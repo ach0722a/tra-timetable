@@ -39,15 +39,25 @@ object WidgetRefreshScheduler {
         val now = TraRepository.now()
         val nowMin = now.hour * 60 + now.minute
         val live = repo.cachedLive()
+        val bookingDep = runCatching { repo.activeWidgetBooking(now, live) }.getOrNull()
+            ?.takeIf { it.isToday }
+            ?.trip?.directLeg
+            ?.let { leg ->
+                val delay = live?.trains?.get(leg.trip.trainNo)?.delayMinutes ?: 0
+                TrainEta.estimatedMinutes(leg.departure, delay)
+            }
         val routes = runCatching { repo.selectedWidgetRoutes(repo.dayType(now.toLocalDate())).take(2) }.getOrDefault(emptyList())
-        val effectiveDeps = routes.mapNotNull { sel ->
-            val up = runCatching {
-                repo.upcoming(sel.route.originId, sel.route.destId, 1, live, prioritizeFavorites = true)
-            }.getOrNull()
-            val firstOpt = up?.options?.firstOrNull() ?: return@mapNotNull null
-            val firstLeg = firstOpt.journey.legs.first()
-            val delay = live?.trains?.get(firstLeg.trip.trainNo)?.delayMinutes ?: 0
-            TrainEta.estimatedMinutes(firstOpt.journey.departure, delay)
+        val effectiveDeps = buildList {
+            if (bookingDep != null) add(bookingDep)
+            routes.forEach { sel ->
+                val up = runCatching {
+                    repo.upcoming(sel.route.originId, sel.route.destId, 1, live, prioritizeFavorites = true)
+                }.getOrNull()
+                val firstOpt = up?.options?.firstOrNull() ?: return@forEach
+                val firstLeg = firstOpt.journey.legs.first()
+                val delay = live?.trains?.get(firstLeg.trip.trainNo)?.delayMinutes ?: 0
+                add(TrainEta.estimatedMinutes(firstOpt.journey.departure, delay))
+            }
         }
         return WidgetRefreshPolicy.decide(
             hasActiveWidgets = true,

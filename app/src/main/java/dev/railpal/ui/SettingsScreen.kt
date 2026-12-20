@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import dev.railpal.data.CalendarBookingScanner
 import dev.railpal.data.ThemeMode
 import dev.railpal.data.TraRepository
 import dev.railpal.domain.DayType
@@ -91,9 +92,22 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modif
     var previewWide by remember { mutableStateOf(false) }
     var widgetPreview by remember { mutableStateOf<WidgetState?>(null) }
     var showBgLocationDialog by remember { mutableStateOf(false) }
+    var showCalendarPermDialog by remember { mutableStateOf(false) }
     var bgPermissionStatus by remember { mutableStateOf(0) } // 觸發權限狀態重讀
 
     val ctx = LocalContext.current
+    val hasCalendarPerm = remember(bgPermissionStatus) {
+        CalendarBookingScanner.hasCalendarPermission(ctx)
+    }
+    val requestCalendarPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        bgPermissionStatus++
+        if (granted) {
+            vm.setCalendarSyncEnabled(true)
+        } else {
+            vm.dismissCalendarPrompt()
+            vm.setCalendarSyncEnabled(false)
+        }
+    }
     val hasCoarse = remember(bgPermissionStatus) {
         ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
     }
@@ -136,6 +150,54 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modif
             Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            ElevatedCard {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("行事曆自動辨識台鐵訂票", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("從行事曆自動辨識台鐵訂票", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                when {
+                                    settings.calendarSyncEnabled && hasCalendarPerm ->
+                                        "已啟用（本機記憶體掃描，目前辨識 ${state.calendarBookings.size} 筆即將搭乘）"
+                                    settings.calendarSyncEnabled ->
+                                        "已開啟，但尚未取得行事曆讀取權限"
+                                    else ->
+                                        "目前關閉；開啟後會自動顯示即將搭乘班次並提醒付款"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                        }
+                        Switch(
+                            checked = settings.calendarSyncEnabled && hasCalendarPerm,
+                            onCheckedChange = { enable ->
+                                if (!enable) {
+                                    vm.setCalendarSyncEnabled(false)
+                                } else if (hasCalendarPerm) {
+                                    vm.setCalendarSyncEnabled(true)
+                                } else {
+                                    showCalendarPermDialog = true
+                                }
+                            },
+                        )
+                    }
+                    Text(
+                        "僅讀取手機行事曆中「台鐵付款提醒」標題，用來自動顯示即將搭乘班次與提醒付款，絕不上傳也不記錄 log。",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        "若拒絕授權或關閉開關，App 會記住您的選擇不再重複詢問，其餘功能完全不受影響。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (settings.calendarSyncEnabled && hasCalendarPerm) {
+                        OutlinedButton(onClick = { vm.rescanCalendarBookings(showToast = true) }) {
+                            Text("立即掃描行事曆")
+                        }
+                    }
+                }
+            }
             ElevatedCard {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("搭乘中模式與自動偵測上車", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -377,6 +439,35 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modif
                 }
             }
         }
+    }
+
+    if (showCalendarPermDialog) {
+        AlertDialog(
+            onDismissRequest = { showCalendarPermDialog = false },
+            title = { Text("行事曆讀取權限說明") },
+            text = {
+                Text(
+                    "僅讀取手機行事曆中「台鐵付款提醒」標題，用來自動顯示即將搭乘班次與提醒付款，絕不上傳也不記錄 log。\n\n" +
+                        "本功能只會讀取日曆（絕不修改或新增事件）。若不想授權，點「暫不開啟」即可，其餘查詢與 Widget 功能完全不受影響。",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showCalendarPermDialog = false
+                        requestCalendarPerm.launch(Manifest.permission.READ_CALENDAR)
+                    },
+                ) { Text("了解並前往授權") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showCalendarPermDialog = false
+                        vm.dismissCalendarPrompt()
+                    },
+                ) { Text("暫不開啟") }
+            },
+        )
     }
 
     if (showBgLocationDialog) {

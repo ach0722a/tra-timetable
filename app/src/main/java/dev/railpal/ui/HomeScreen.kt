@@ -1,5 +1,9 @@
 package dev.railpal.ui
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,10 +21,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.DirectionsTransit
 import androidx.compose.material.icons.filled.SwapHoriz
+import dev.railpal.data.CalendarBookingScanner
+import dev.railpal.domain.CalendarTripResolution
 import dev.railpal.domain.Leg
+import dev.railpal.domain.ResolvedCalendarTrip
 import dev.railpal.domain.RidingProgress
 import dev.railpal.domain.TrainEta
 import androidx.compose.material.icons.outlined.Close
@@ -103,11 +112,19 @@ fun HomeScreen(
     var showTypeMenu by remember { mutableStateOf(false) }
     val ridingSession by vm.ridingSession.collectAsState()
     val ridingProgress by vm.ridingProgress.collectAsState()
+    val settings by vm.settings.collectAsState()
     var pendingBoardLeg by remember { mutableStateOf<Leg?>(null) }
     var actionFavoriteTrain by remember { mutableStateOf<FavoriteTrainStatus?>(null) }
     val requestBoardPermission = rememberStartRidingLauncher {
         pendingBoardLeg?.let { vm.startRiding(it, manual = true) }
         pendingBoardLeg = null
+    }
+    val requestCalendarPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            vm.setCalendarSyncEnabled(true)
+        } else {
+            vm.dismissCalendarPrompt()
+        }
     }
     val ctx = LocalContext.current
 
@@ -138,6 +155,23 @@ fun HomeScreen(
                         onOpen = { vm.openRidingTrain(rp.session.trainNo, twoPane) },
                         onChangeAlighting = vm::openChangeAlightingDialog,
                         onStop = vm::stopRiding,
+                    )
+                }
+            }
+            items(state.calendarBookings, key = { "cal_${it.booking.bookingCode}" }) { calTrip ->
+                if (calTrip.resolution == CalendarTripResolution.NEEDS_SELECTION) {
+                    CalendarBookingPickCard(
+                        trip = calTrip,
+                        onPickTrain = { vm.openCalendarTrainPicker(calTrip) },
+                        onOpenBookingRecord = { BookingLauncher.openBookingRecord(ctx, calTrip.booking.bookingCode) },
+                    )
+                } else {
+                    UpcomingBookingCard(
+                        trip = calTrip,
+                        state = state,
+                        onOpenDetail = { vm.openCalendarBookingDetail(calTrip, twoPane) },
+                        onChangeTrain = { vm.openCalendarTrainPicker(calTrip) },
+                        onOpenBookingRecord = { BookingLauncher.openBookingRecord(ctx, calTrip.booking.bookingCode) },
                     )
                 }
             }
@@ -211,6 +245,21 @@ fun HomeScreen(
                     QuickButton("查詢車次", Icons.Outlined.Train, Modifier.weight(1f)) { showTrainLookup = true }
                     QuickButton("查詢車站", Icons.Outlined.Place, Modifier.weight(1f)) { picking = Picking.BOARD }
                     QuickButton("即時地圖", Icons.Outlined.Map, Modifier.weight(1f), vm::openMap)
+                }
+            }
+
+            if (!settings.calendarSyncEnabled && !settings.calendarPromptDismissed) {
+                item(key = "calendar_guide") {
+                    CalendarSyncGuideCard(
+                        onEnable = {
+                            if (CalendarBookingScanner.hasCalendarPermission(ctx)) {
+                                vm.setCalendarSyncEnabled(true)
+                            } else {
+                                requestCalendarPermission.launch(Manifest.permission.READ_CALENDAR)
+                            }
+                        },
+                        onDismiss = vm::dismissCalendarPrompt,
+                    )
                 }
             }
 
@@ -330,11 +379,13 @@ fun HomeScreen(
             onDismiss = { actionFavoriteTrain = null },
             onBook = {
                 actionFavoriteTrain = null
+                val bookDate = TraRepository.now().toLocalDate()
+                vm.recordPendingBooking(bookDate, fav.originId, fav.destId, fav.trainNo)
                 BookingLauncher.open(
                     ctx,
                     BookingInfo(
                         trainNo = fav.trainNo,
-                        date = TraRepository.now().toLocalDate(),
+                        date = bookDate,
                         originName = fav.originName,
                         destName = fav.destName,
                     ),
@@ -515,6 +566,297 @@ private fun FavoriteCard(p: PinnedSummary, state: UiState, onClick: () -> Unit) 
                     if (!o.journey.isDirect) Text(" 轉乘", style = MaterialTheme.typography.labelMedium)
                     Box(Modifier.weight(1f))
                     DelayChip(live)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CalendarSyncGuideCard(
+    onEnable: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 1.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Filled.CalendarMonth, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                Text(
+                    "從行事曆自動辨識台鐵訂票",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            Text(
+                "僅讀取手機行事曆中「台鐵付款提醒」標題，用來自動顯示即將搭乘班次與提醒付款，絕不上傳也不記錄 log。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = onEnable, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)) {
+                    Text("開啟自動辨識", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("暫不需要", fontSize = 13.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CalendarBookingPickCard(
+    trip: ResolvedCalendarTrip,
+    onPickTrain: () -> Unit,
+    onOpenBookingRecord: () -> Unit,
+) {
+    val b = trip.booking
+    val dateShort = "${b.rideDate.monthValue}/${b.rideDate.dayOfMonth}"
+    Surface(
+        onClick = onPickTrain,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            width = 1.5.dp,
+            color = if (b.unpaid) RailColors.unpaidText.copy(alpha = 0.55f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+        ),
+        shadowElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Icon(
+                        Icons.Filled.CalendarMonth,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        "行事曆訂票",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                if (b.unpaid) {
+                    Text(
+                        "記得付款",
+                        color = RailColors.unpaidText,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .background(RailColors.unpaidBg, RoundedCornerShape(999.dp))
+                            .padding(horizontal = 9.dp, vertical = 2.dp),
+                    )
+                }
+            }
+            Text(
+                "$dateShort ${b.origin.name} → ${b.dest.name}（訂票 ${b.bookingCode}）要搭哪班？",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = onPickTrain,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.weight(1f).height(40.dp),
+                ) {
+                    Text("選擇車次", fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = onOpenBookingRecord,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier.weight(1f).height(40.dp),
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("查訂票紀錄", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpcomingBookingCard(
+    trip: ResolvedCalendarTrip,
+    state: UiState,
+    onOpenDetail: () -> Unit,
+    onChangeTrain: () -> Unit,
+    onOpenBookingRecord: () -> Unit,
+) {
+    val b = trip.booking
+    val leg = trip.directLeg ?: return
+    val today = TraRepository.now().toLocalDate()
+    val isToday = b.rideDate == today
+    val dateBadge = when (b.rideDate) {
+        today -> "今日 ${formatBookingDateWithWeekday(b.rideDate)}"
+        today.plusDays(1) -> "明日 ${formatBookingDateWithWeekday(b.rideDate)}"
+        else -> formatBookingDateWithWeekday(b.rideDate)
+    }
+    val live = if (isToday) state.live?.trains?.get(leg.trip.trainNo) else null
+    val delayed = isToday && TrainEta.isDelayed(live?.delayMinutes)
+
+    Surface(
+        onClick = onOpenDetail,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+        shadowElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "即將搭乘",
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+                Text(
+                    dateBadge,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
+                )
+                if (b.unpaid) {
+                    Text(
+                        "記得付款",
+                        color = RailColors.unpaidText,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .background(RailColors.unpaidBg, RoundedCornerShape(999.dp))
+                            .padding(horizontal = 9.dp, vertical = 2.dp),
+                    )
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TrainBadge(leg.trip)
+                Text(
+                    "${b.origin.name} → ${b.dest.name}",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (isToday) {
+                    DelayChip(live)
+                }
+            }
+
+            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    "${TimeParser.format(leg.departure)} → ",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    if (delayed) "預計 ${TrainEta.formatEstimatedTime(leg.arrival, live?.delayMinutes)}" else TimeParser.format(leg.arrival),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (delayed) RailColors.late else MaterialTheme.colorScheme.onSurface,
+                )
+            }
+
+            val metaParts = buildList {
+                add("訂票 ${b.bookingCode}")
+                when (trip.resolution) {
+                    CalendarTripResolution.PENDING_SINGLE -> add("依訂票紀錄自動配對")
+                    CalendarTripResolution.FAVORITE_AUTO -> add("最愛車次自動帶入")
+                    else -> Unit
+                }
+                trip.option?.fare?.let { add("$$it") }
+            }
+            Text(
+                metaParts.joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            if (trip.inferredFromMultiplePending) {
+                Surface(
+                    onClick = onChangeTrain,
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        "認定 ${leg.trip.trainNo} 次，點此更改",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (b.unpaid) {
+                    Button(
+                        onClick = onOpenBookingRecord,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = RailColors.unpaidText,
+                            contentColor = Color.White,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f).height(40.dp),
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(15.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("開啟 e訂通", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = onOpenBookingRecord,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f).height(40.dp),
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("查訂票紀錄", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
+                }
+                OutlinedButton(
+                    onClick = onChangeTrain,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.weight(1f).height(40.dp),
+                ) {
+                    Text("更換車次", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
             }
         }

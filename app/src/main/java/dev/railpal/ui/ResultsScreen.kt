@@ -369,6 +369,7 @@ fun ResultsScreen(
                 Surface(
                     onClick = {
                         actionOption = null
+                        vm.recordPendingBooking(res.date, j)
                         BookingLauncher.open(ctx, BookingInfo(trainNos, res.date, originName, destName))
                     },
                     shape = RoundedCornerShape(12.dp),

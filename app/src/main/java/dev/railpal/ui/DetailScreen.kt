@@ -87,7 +87,8 @@ fun DetailScreen(
     val live = state.live?.trains.orEmpty()
     val ctx = LocalContext.current
     val now = TraRepository.now()
-    val isToday = (state.result?.date ?: now.toLocalDate()) == now.toLocalDate()
+    val displayDate = state.selectedDate ?: state.result?.date ?: now.toLocalDate()
+    val isToday = displayDate == now.toLocalDate()
     val nowMin = if (isToday) now.hour * 60 + now.minute else null
     val slack = DelayMerger.transferSlack(j, live) { TraRepository.transferOverrides[it] ?: vm.settings.value.minTransfer }
     val favTrains by vm.favoriteTrains.collectAsState()
@@ -216,10 +217,11 @@ fun DetailScreen(
                             }
                             val originName = names[j.legs.first().from.stationId] ?: j.legs.first().from.stationId
                             val destName = names[j.legs.last().to.stationId] ?: j.legs.last().to.stationId
-                            val bookingDate = state.result?.date ?: now.toLocalDate()
+                            val bookingDate = displayDate
                             val bookingTrainNo = j.legs.joinToString("/") { it.trip.trainNo }
                             OutlinedButton(
                                 onClick = {
+                                    vm.recordPendingBooking(bookingDate, j)
                                     BookingLauncher.open(
                                         ctx,
                                         BookingInfo(

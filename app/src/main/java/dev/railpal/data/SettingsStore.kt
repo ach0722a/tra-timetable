@@ -36,6 +36,10 @@ data class AppSettings(
     val workdayCustomized: Boolean = false,
     /** 是否啟用「自動偵測上車（搭乘中模式）」。預設關閉，開啟後僅在開車前後 15 分鐘靠近車站時短暫使用大約位置。 */
     val autoDetectRiding: Boolean = false,
+    /** 是否啟用「從行事曆自動辨識台鐵訂票」。預設關閉，僅讀取本機行事曆「台鐵付款提醒」標題。 */
+    val calendarSyncEnabled: Boolean = false,
+    /** 使用者是否曾關閉或拒絕首頁的行事曆引導卡；為 true 時不再重複打擾。 */
+    val calendarPromptDismissed: Boolean = false,
 ) {
     val workdayDefaultRoute: RouteRef
         get() = RouteRef(workdayOriginId, workdayOriginName, workdayDestId, workdayDestName)
@@ -56,6 +60,8 @@ class SettingsStore(private val context: Context) {
     private val locationPermissionAskedKey = booleanPreferencesKey("location_permission_asked")
     private val autoDetectRidingKey = booleanPreferencesKey("auto_detect_riding")
     private val bgLocationPromptedKey = booleanPreferencesKey("bg_location_prompted")
+    private val calendarSyncEnabledKey = booleanPreferencesKey("calendar_sync_enabled")
+    private val calendarPromptDismissedKey = booleanPreferencesKey("calendar_prompt_dismissed")
 
     val settings: Flow<AppSettings> = context.settingsStore.data.map {
         AppSettings(
@@ -68,6 +74,8 @@ class SettingsStore(private val context: Context) {
             workdayDestName = it[workdayDestNameKey] ?: "花壇",
             workdayCustomized = it[workdayCustomizedKey] ?: false,
             autoDetectRiding = it[autoDetectRidingKey] ?: false,
+            calendarSyncEnabled = it[calendarSyncEnabledKey] ?: false,
+            calendarPromptDismissed = it[calendarPromptDismissedKey] ?: false,
         )
     }
 
@@ -109,4 +117,13 @@ class SettingsStore(private val context: Context) {
     suspend fun bgLocationPrompted(): Boolean = context.settingsStore.data.first()[bgLocationPromptedKey] ?: false
 
     suspend fun markBgLocationPrompted() = context.settingsStore.edit { it[bgLocationPromptedKey] = true }
+
+    suspend fun setCalendarSyncEnabled(enabled: Boolean) = context.settingsStore.edit {
+        it[calendarSyncEnabledKey] = enabled
+        if (enabled) it[calendarPromptDismissedKey] = true
+    }
+
+    suspend fun markCalendarPromptDismissed() = context.settingsStore.edit {
+        it[calendarPromptDismissedKey] = true
+    }
 }

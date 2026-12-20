@@ -131,6 +131,18 @@ class MainActivity : ComponentActivity() {
             vm.openChangeAlightingDialog()
             handled = true
         }
+        val bookingTrain = intent.getStringExtra(EXTRA_OPEN_BOOKING_TRAIN)
+        if (!bookingTrain.isNullOrBlank()) {
+            val bo = intent.getStringExtra(EXTRA_OPEN_BOOKING_ORIGIN)
+            val bd = intent.getStringExtra(EXTRA_OPEN_BOOKING_DEST)
+            val bDate = intent.getStringExtra(EXTRA_OPEN_BOOKING_DATE)
+            intent.removeExtra(EXTRA_OPEN_BOOKING_TRAIN)
+            intent.removeExtra(EXTRA_OPEN_BOOKING_ORIGIN)
+            intent.removeExtra(EXTRA_OPEN_BOOKING_DEST)
+            intent.removeExtra(EXTRA_OPEN_BOOKING_DATE)
+            vm.openBookingTrainFromWidget(bookingTrain, bo, bd, bDate, twoPane = false)
+            handled = true
+        }
         val o = intent.getStringExtra(EXTRA_ORIGIN)
         val d = intent.getStringExtra(EXTRA_DEST)
         if (o != null && d != null) {
@@ -147,6 +159,10 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_DEST = "dest"
         const val EXTRA_OPEN_RIDING_TRAIN = "open_riding_train"
         const val EXTRA_OPEN_CHANGE_ALIGHTING = "open_change_alighting"
+        const val EXTRA_OPEN_BOOKING_TRAIN = "open_booking_train"
+        const val EXTRA_OPEN_BOOKING_ORIGIN = "open_booking_origin"
+        const val EXTRA_OPEN_BOOKING_DEST = "open_booking_dest"
+        const val EXTRA_OPEN_BOOKING_DATE = "open_booking_date"
     }
 }
 
@@ -191,6 +207,7 @@ fun App(vm: MainViewModel, twoPane: Boolean) {
                 state.screen == Screen.SETTINGS -> SettingsScreen(state, vm, Modifier.fillMaxSize())
                 state.screen == Screen.FAVORITES -> FavoritesScreen(vm, twoPane, Modifier.fillMaxSize())
                 state.screen == Screen.MAP -> MapScreen(state, vm, Modifier.fillMaxSize())
+                state.screen == Screen.CALENDAR_PICKER -> CalendarTrainPickerScreen(state, vm, Modifier.fillMaxSize())
                 twoPane -> Row(Modifier.fillMaxSize()) {
                     Box(Modifier.weight(0.52f).fillMaxHeight()) {
                         when (state.screen) {

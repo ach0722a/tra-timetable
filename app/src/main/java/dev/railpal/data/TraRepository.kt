@@ -18,6 +18,9 @@ import dev.railpal.data.tdx.TdxCallCounter
 import dev.railpal.data.tdx.TdxDataSource
 import dev.railpal.data.tdx.TdxFakeInterceptor
 import dev.railpal.data.tdx.TdxMapper
+import dev.railpal.domain.CalendarBookingParser
+import dev.railpal.domain.CalendarTripResolution
+import dev.railpal.domain.CalendarTripResolver
 import dev.railpal.domain.CandidateSource
 import dev.railpal.domain.CandidateTrip
 import dev.railpal.domain.DayType
@@ -27,6 +30,8 @@ import dev.railpal.domain.FareClass
 import dev.railpal.domain.Journey
 import dev.railpal.domain.JourneyPlanner
 import dev.railpal.domain.Leg
+import dev.railpal.domain.ParsedCalendarBooking
+import dev.railpal.domain.ResolvedCalendarTrip
 import dev.railpal.domain.SelectedWidgetRoute
 import dev.railpal.domain.Station
 import dev.railpal.domain.StopTime
@@ -34,6 +39,7 @@ import dev.railpal.domain.TaiwanCalendar
 import dev.railpal.domain.TrainClass
 import dev.railpal.domain.TrainLive
 import dev.railpal.domain.Trip
+import dev.railpal.domain.WidgetBookingSelection
 import dev.railpal.domain.WidgetRouteSelector
 import dev.railpal.domain.WidgetRule
 import dev.railpal.domain.normalizeTrainTypeName
@@ -119,6 +125,7 @@ class TraRepository(private val context: Context) {
     val credentials = CredentialStore(context)
     val settings = SettingsStore(context)
     val ridingStore = RidingStore(context)
+    val calendarBookingStore = CalendarBookingStore(context)
 
     /** 中華民國政府行政機關辦公日曆表（內建 2026–2027，支援 filesDir 每年更新覆蓋）。 */
     @Volatile var calendar: TaiwanCalendar = loadCalendar()
@@ -584,9 +591,105 @@ class TraRepository(private val context: Context) {
     /** 全部清除搜尋歷史（我的最愛不受影響）。 */
     suspend fun clearHistory() = historyDao.deleteAll()
 
+    // ---- 行事曆台鐵付款提醒（僅於手機本機記憶體掃描與解析，絕不上傳、不記 log）----
+
+    /** 掃描行事曆並依三層順序判斷即將搭乘車次（0 TDX 網路呼叫）。 */
+    suspend fun resolveCalendarBookings(today: LocalDate = now().toLocalDate()): List<ResolvedCalendarTrip> {
+        if (!settings.current().calendarSyncEnabled) return emptyList()
+        if (!CalendarBookingScanner.hasCalendarPermission(context)) return emptyList()
+        val rawEvents = CalendarBookingScanner.scanRawEvents(context, today)
+        if (rawEvents.isEmpty()) return emptyList()
+        val stations = runCatching { stations() }.getOrDefault(emptyList())
+        val parsed = CalendarBookingParser.parseAll(rawEvents, stations, today)
+        if (parsed.isEmpty()) return emptyList()
+
+        val savedSelections = calendarBookingStore.all()
+        val nowMs = System.currentTimeMillis()
+        val pendingBookings = calendarBookingStore.validPendingBookings(nowMs)
+        val favTrains = favoriteTrainDao.all()
+        val tripsByDate = HashMap<LocalDate, List<Trip>>()
+        val faresByOd = HashMap<Pair<String, String>, Map<FareClass, Int>?>()
+
+        return parsed.map { booking ->
+            val trips = tripsByDate.getOrPut(booking.rideDate) {
+                runCatching { localTimetable(booking.rideDate, fetchPriority = null).trips }.getOrDefault(emptyList())
+            }
+            val fare = faresByOd.getOrPut(booking.origin.id to booking.dest.id) {
+                runCatching { cachedFareTable(booking.origin.id, booking.dest.id) }.getOrNull()
+            }
+            val resolved = CalendarTripResolver.resolve(
+                booking = booking,
+                savedTrainNo = savedSelections[booking.bookingCode],
+                favoriteTrains = favTrains,
+                tripsForDate = trips,
+                fareTable = fare,
+                pendingBookings = pendingBookings,
+                nowMs = nowMs,
+            )
+            // 單筆待訂票自動配對成功：順手把訂票代碼綁定該車次並清掉已配對的待訂票，避免殘留（主人之後仍可點更換車次覆蓋）
+            if (resolved.resolution == CalendarTripResolution.PENDING_SINGLE) {
+                resolved.trainNo?.let { no ->
+                    calendarBookingStore.save(booking.bookingCode, no)
+                    calendarBookingStore.removePendingForRouteDate(booking.rideDate, booking.origin.id, booking.dest.id)
+                }
+            }
+            resolved
+        }
+    }
+
+    /** 儲存主人對此訂票代碼選擇的車次（本機 DataStore），並清理該日同路線的待訂票紀錄。 */
+    suspend fun saveCalendarBookingTrain(
+        bookingCode: String,
+        trainNo: String,
+        rideDate: LocalDate? = null,
+        originId: String? = null,
+        destId: String? = null,
+    ) {
+        calendarBookingStore.save(bookingCode, trainNo)
+        if (rideDate != null && !originId.isNullOrBlank() && !destId.isNullOrBlank()) {
+            calendarBookingStore.removePendingForRouteDate(rideDate, originId, destId)
+        }
+    }
+
+    /** 主人點擊「訂票」時記錄本機待訂票（7 天內自動配對行事曆付款提醒，逾期自動清理，絕不上傳或記 log）。 */
+    suspend fun recordPendingBooking(
+        rideDate: LocalDate,
+        originId: String,
+        destId: String,
+        trainNo: String,
+    ) {
+        calendarBookingStore.recordPendingBooking(rideDate, originId, destId, trainNo)
+    }
+
+    /** 查詢某筆訂票在乘車日該段起訖站的所有直達班次（供選車次畫面使用）。 */
+    suspend fun directOptionsForBooking(booking: ParsedCalendarBooking): List<JourneyOption> {
+        val today = now().toLocalDate()
+        val fetchPriority = if (!booking.rideDate.isAfter(today.plusDays(1))) Priority.TIMETABLE else null
+        val trips = localTimetable(booking.rideDate, fetchPriority = fetchPriority).trips
+        val fare = runCatching { cachedFareTable(booking.origin.id, booking.dest.id) }.getOrNull()
+        return CalendarTripResolver.directOptionsForBooking(booking, trips, fare)
+    }
+
+    /** 選出桌面 Widget 此刻應優先顯示的預訂車次（前一天 18:00 起或乘車當天發車前／行駛中）。 */
+    suspend fun activeWidgetBooking(
+        now: ZonedDateTime = now(),
+        live: LiveSnapshot? = cachedLive(),
+    ): WidgetBookingSelection? {
+        val resolved = runCatching { resolveCalendarBookings(now.toLocalDate()) }.getOrDefault(emptyList())
+        if (resolved.isEmpty()) return null
+        val delays = live?.trains?.mapValues { it.value.delayMinutes }.orEmpty()
+        return CalendarTripResolver.selectForWidget(resolved, now, delays)
+    }
+
+    /** 取出今日已認出的行事曆預訂班次，作為自動偵測上車最高優先候選（0 API 呼叫）。 */
+    suspend fun calendarRidingCandidates(date: LocalDate = now().toLocalDate()): List<CandidateTrip> {
+        val resolved = runCatching { resolveCalendarBookings(date) }.getOrDefault(emptyList())
+        return CalendarTripResolver.ridingCandidatesForDate(resolved, date)
+    }
+
     /**
      * 收集自動偵測上車的候選班次（純本機時刻表，0 API 呼叫）：
-     * 來源涵蓋最近查詢歷史、最愛車次與最愛路線。
+     * 最高優先為當日已認出的行事曆預訂車次，其次涵蓋最愛車次、最近查詢歷史與最愛路線。
      */
     suspend fun ridingCandidates(date: LocalDate = now().toLocalDate()): List<CandidateTrip> {
         val trips = localTimetable(date, fetchPriority = null).trips
@@ -594,6 +697,13 @@ class TraRepository(private val context: Context) {
         val byNo = trips.associateBy { it.trainNo }
         val out = ArrayList<CandidateTrip>()
         val seen = HashSet<Pair<String, String>>()
+
+        // 0. 最高優先：乘車當天已認出的行事曆預訂班次（即使不在最愛或查詢歷史內）
+        for (cal in calendarRidingCandidates(date)) {
+            if (seen.add(cal.trip.trainNo to cal.originStationId)) {
+                out += cal
+            }
+        }
 
         val favRoutes = favoriteDao.all()
         val favDestByOrigin = favRoutes.groupBy { it.originId }.mapValues { (_, list) -> list.first().destId }
