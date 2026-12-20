@@ -29,8 +29,11 @@ import androidx.compose.material.icons.filled.SwapHoriz
 import dev.railpal.data.CalendarBookingScanner
 import dev.railpal.domain.CalendarTripResolution
 import dev.railpal.domain.Leg
+import dev.railpal.domain.PaidCalendarBooking
 import dev.railpal.domain.ResolvedCalendarTrip
 import dev.railpal.domain.RidingProgress
+import dev.railpal.domain.TraBookingV1Parser
+import dev.railpal.domain.TrainClass
 import dev.railpal.domain.TrainEta
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.History
@@ -157,6 +160,14 @@ fun HomeScreen(
                         onStop = vm::stopRiding,
                     )
                 }
+            }
+            items(state.paidCalendarBookings, key = { "paid_${it.bookingCode}" }) { paid ->
+                PaidUpcomingBookingCard(
+                    booking = paid,
+                    state = state,
+                    onOpenDetail = { vm.openPaidBookingDetail(paid, twoPane) },
+                    onOpenBookingRecord = { BookingLauncher.openBookingRecord(ctx, paid.bookingCode) },
+                )
             }
             items(state.calendarBookings, key = { "cal_${it.booking.bookingCode}" }) { calTrip ->
                 if (calTrip.resolution == CalendarTripResolution.NEEDS_SELECTION) {
@@ -588,23 +599,194 @@ private fun CalendarSyncGuideCard(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(Icons.Filled.CalendarMonth, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
                 Text(
-                    "從行事曆自動辨識台鐵訂票",
+                    "顯示行事曆訂票",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
             }
             Text(
-                "僅讀取手機行事曆中「台鐵付款提醒」標題，用來自動顯示即將搭乘班次與提醒付款，絕不上傳也不記錄 log。",
+                "僅在本機記憶體讀取含 TRA_BOOKING_V1 標記的台鐵已付款訂票與「台鐵付款提醒」事件，自動顯示即將搭乘班次、轉乘與座位，絕不上傳也不記錄 log。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(onClick = onEnable, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)) {
-                    Text("開啟自動辨識", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text("開啟顯示行事曆訂票", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
                 TextButton(onClick = onDismiss) {
                     Text("暫不需要", fontSize = 13.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PaidUpcomingBookingCard(
+    booking: PaidCalendarBooking,
+    state: UiState,
+    onOpenDetail: () -> Unit,
+    onOpenBookingRecord: () -> Unit,
+) {
+    val now = TraRepository.now().toLocalDateTime()
+    val today = now.toLocalDate()
+    val dateBadge = when (booking.date) {
+        today -> "今日 ${TraBookingV1Parser.formatDateWithWeekday(booking.date)}"
+        today.plusDays(1) -> "明日 ${TraBookingV1Parser.formatDateWithWeekday(booking.date)}"
+        else -> TraBookingV1Parser.formatDateWithWeekday(booking.date)
+    }
+    val countdown = TraBookingV1Parser.formatCountdown(booking, now)
+
+    Surface(
+        onClick = onOpenDetail,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+        shadowElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "已付款訂票",
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+                Text(
+                    dateBadge,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    countdown,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 9.dp, vertical = 2.dp),
+                )
+            }
+
+            Text(
+                booking.routeTitle,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+
+            booking.legs.forEachIndexed { idx, leg ->
+                if (idx > 0) {
+                    val transfer = booking.transfers.getOrNull(idx - 1)
+                    if (transfer != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "↓ ${transfer.summaryText}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
+                    }
+                }
+                val isLegToday = leg.departDateTime.toLocalDate() == today || leg.arriveDateTime.toLocalDate() == today
+                val live = if (isLegToday) {
+                    state.live?.trains?.get(leg.trainNo)
+                        ?: state.live?.trains?.get(leg.trainNo.trimStart('0').ifEmpty { "0" })
+                } else null
+                val delayed = isLegToday && TrainEta.isDelayed(live?.delayMinutes)
+                val arrMin = leg.arriveDateTime.hour * 60 + leg.arriveDateTime.minute
+                val arrDisplay = if (delayed) {
+                    "預計 ${TrainEta.formatEstimatedTime(arrMin, live?.delayMinutes)}"
+                } else {
+                    leg.arriveTimeText
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (leg.reserved) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
+                    else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.65f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TrainTypePill(trainClass = TrainClass.from(leg.trainType), label = leg.trainType)
+                            Text(
+                                leg.trainNo,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                "${leg.from} → ${leg.to}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (delayed) {
+                                DelayChip(live)
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                "${leg.departTimeText} → $arrDisplay",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (delayed) RailColors.late else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (!leg.seat.isNullOrBlank()) {
+                                Text(
+                                    "座位 ${leg.seat}",
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "訂票 ${booking.bookingCode}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedButton(
+                    onClick = onOpenBookingRecord,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.height(36.dp),
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("查訂票紀錄", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
             }
         }

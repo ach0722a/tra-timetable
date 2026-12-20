@@ -48,12 +48,16 @@ import dev.railpal.RailPalApp
 import dev.railpal.data.DataSourceException
 import dev.railpal.data.LiveSnapshot
 import dev.railpal.data.TraRepository
+import dev.railpal.domain.CalendarBookingParser
 import dev.railpal.domain.DayType
+import dev.railpal.domain.PaidCalendarBooking
 import dev.railpal.domain.RidingProgress
 import dev.railpal.domain.RidingSession
 import dev.railpal.domain.RidingTracker
 import dev.railpal.domain.Station
+import dev.railpal.domain.StationTools
 import dev.railpal.domain.TimeParser
+import dev.railpal.domain.TraBookingV1Parser
 import dev.railpal.domain.TrainEta
 import dev.railpal.domain.TrainLive
 import dev.railpal.domain.Trip
@@ -66,6 +70,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.util.concurrent.atomic.AtomicInteger
 
 data class WidgetRow(
@@ -164,6 +169,45 @@ data class WidgetBookingCard(
     val dateShort: String get() = "${rideDate.monthValue}/${rideDate.dayOfMonth}"
 }
 
+/** `TRA_BOOKING_V1` 已付款訂票單段 Widget 顯示資料（純記憶體、合併現有快取誤點）。 */
+data class WidgetPaidBookingLeg(
+    val trainType: String,
+    val trainNo: String,
+    val from: String,
+    val to: String,
+    val depTime: String,
+    val scheduledArr: String,
+    val estimatedArr: String,
+    val delayMinutes: Int?,
+    val reserved: Boolean,
+    val seat: String?,
+) {
+    val isDelayed: Boolean get() = TrainEta.isDelayed(delayMinutes)
+    val compactRouteText: String get() = "$from→$to"
+    val wideRouteText: String get() = "$from → $to"
+    val timeRangeText: String get() = if (isDelayed) "$depTime→預計$estimatedArr" else "$depTime → $estimatedArr"
+    val heroArrText: String get() = if (isDelayed) "→ 預計 $estimatedArr" else "→ $estimatedArr"
+}
+
+/** `TRA_BOOKING_V1` 已付款訂票桌面 Widget 卡片資料（出發前 24h ～ 抵達後 30m 顯示）。 */
+data class WidgetPaidBookingCard(
+    val bookingCode: String,
+    val rideDate: LocalDate,
+    val dateLabel: String,
+    val compactDateLabel: String,
+    val countdownText: String,
+    val routeTitle: String,
+    val legs: List<WidgetPaidBookingLeg>,
+    val transferSummaries: List<String>,
+    val detailTrainNo: String,
+    val detailOriginId: String?,
+    val detailDestId: String?,
+    val detailDate: LocalDate,
+) {
+    val isTransfer: Boolean get() = legs.size > 1
+    val shortDateLabel: String get() = "${rideDate.monthValue}/${rideDate.dayOfMonth}"
+}
+
 data class WidgetState(
     val dayTypeLabel: String,
     val routes: List<WidgetRoute>,
@@ -171,10 +215,12 @@ data class WidgetState(
     val mock: Boolean,
     val error: String?,
     val riding: WidgetRidingCard? = null,
+    val paidBooking: WidgetPaidBookingCard? = null,
     val upcomingBooking: WidgetBookingCard? = null,
 ) {
     val isRiding: Boolean get() = riding != null
-    val hasUpcomingBooking: Boolean get() = riding == null && upcomingBooking != null
+    val hasPaidBooking: Boolean get() = riding == null && paidBooking != null
+    val hasUpcomingBooking: Boolean get() = riding == null && paidBooking == null && upcomingBooking != null
 }
 
 private object GlancePalette {
@@ -262,6 +308,94 @@ class RouteWidget : GlanceAppWidget() {
                 addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 target.extras.forEach { (k, v) -> putExtra(k, v) }
             }
+        }
+
+        /** 點擊 `TRA_BOOKING_V1` 已付款訂票 Widget 開啟班次詳情頁的 Intent 規格。 */
+        fun paidBookingDetailTarget(card: WidgetPaidBookingCard): WidgetRidingDetailTarget {
+            val extras = LinkedHashMap<String, String>()
+            extras[MainActivity.EXTRA_OPEN_BOOKING_TRAIN] = card.detailTrainNo
+            card.detailOriginId?.let { extras[MainActivity.EXTRA_OPEN_BOOKING_ORIGIN] = it }
+            card.detailDestId?.let { extras[MainActivity.EXTRA_OPEN_BOOKING_DEST] = it }
+            extras[MainActivity.EXTRA_OPEN_BOOKING_DATE] = card.detailDate.toString()
+            return WidgetRidingDetailTarget(
+                packageName = "dev.railpal",
+                className = MainActivity::class.java.name,
+                extras = extras,
+            )
+        }
+
+        /** 建立點擊 `TRA_BOOKING_V1` 已付款訂票 Widget 開啟班次詳情頁的 Intent。 */
+        fun paidBookingDetailIntent(card: WidgetPaidBookingCard): Intent {
+            val target = paidBookingDetailTarget(card)
+            return Intent().setClassName(target.packageName, target.className).apply {
+                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                target.extras.forEach { (k, v) -> putExtra(k, v) }
+            }
+        }
+
+        /**
+         * 由 [PaidCalendarBooking] 建構桌面 Widget 的已付款訂票卡片資料：
+         * - 沿用現有 [LiveSnapshot] 依 `train_no` 合併誤點與加誤點 ETA（0 額外 TDX API 呼叫）。
+         * - `seat` 僅非空才帶入，為 `null` 時不顯示座位。
+         */
+        fun buildPaidBookingCard(
+            booking: PaidCalendarBooking,
+            now: LocalDateTime,
+            live: LiveSnapshot? = null,
+            stations: List<Station> = emptyList(),
+        ): WidgetPaidBookingCard {
+            val today = now.toLocalDate()
+            val stationIndex = buildMap {
+                for (s in stations) {
+                    val key = StationTools.normalize(s.name)
+                    if (key.isNotEmpty() && key !in this) put(key, s)
+                }
+            }
+            val liveMap = live?.trains.orEmpty()
+            val legCards = booking.legs.map { leg ->
+                val isOperatingToday = leg.departDateTime.toLocalDate() == today || leg.arriveDateTime.toLocalDate() == today
+                val trainLive = if (isOperatingToday) {
+                    liveMap[leg.trainNo] ?: liveMap[leg.trainNo.trimStart('0').ifEmpty { "0" }]
+                } else null
+                val delay = trainLive?.delayMinutes?.coerceAtLeast(0)
+                val arrMin = leg.arriveDateTime.hour * 60 + leg.arriveDateTime.minute
+                val estimatedArr = if (delay != null && delay > 0) {
+                    TrainEta.formatEstimatedTime(arrMin, delay)
+                } else {
+                    leg.arriveTimeText
+                }
+                WidgetPaidBookingLeg(
+                    trainType = WidgetThemeColors.trainTypeLabel(leg.trainType),
+                    trainNo = leg.trainNo,
+                    from = leg.from,
+                    to = leg.to,
+                    depTime = leg.departTimeText,
+                    scheduledArr = leg.arriveTimeText,
+                    estimatedArr = estimatedArr,
+                    delayMinutes = delay,
+                    reserved = leg.reserved,
+                    seat = leg.seat,
+                )
+            }
+
+            val primary = booking.primaryDetailLeg
+            val detailOriginId = CalendarBookingParser.matchStation(primary.from, stationIndex)?.id
+            val detailDestId = CalendarBookingParser.matchStation(primary.to, stationIndex)?.id
+
+            return WidgetPaidBookingCard(
+                bookingCode = booking.bookingCode,
+                rideDate = booking.date,
+                dateLabel = TraBookingV1Parser.formatDateWithWeekday(booking.date),
+                compactDateLabel = TraBookingV1Parser.formatCompactDateWithWeekday(booking.date),
+                countdownText = TraBookingV1Parser.formatCountdown(booking, now),
+                routeTitle = booking.routeTitle,
+                legs = legCards,
+                transferSummaries = booking.transfers.map { it.summaryText },
+                detailTrainNo = primary.trainNo,
+                detailOriginId = detailOriginId,
+                detailDestId = detailDestId,
+                detailDate = primary.departDateTime.toLocalDate(),
+            )
         }
 
         /** 由 [WidgetBookingSelection] 建構桌面 Widget 的「即將搭乘」卡片資料（支援誤點與跨午夜 ETA）。 */
@@ -353,8 +487,9 @@ class RouteWidget : GlanceAppWidget() {
         /**
          * 依嚴格優先序切換 Widget 顯示狀態：
          * 1. 搭乘中車次（riding）
-         * 2. 行事曆預訂即將搭乘車次（upcomingBooking：前一天 18:00 起與當天發車前／行駛中）
-         * 3. 原本放假自動切換的最愛路線（routes）
+         * 2. 行事曆已付款訂票（paidBooking：`TRA_BOOKING_V1`，出發前 24h ～ 抵達後 30m）
+         * 3. 行事曆付款提醒備援（upcomingBooking：無 `TRA_BOOKING_V1` 時適用）
+         * 4. 原本放假自動切換的最愛路線（routes）
          */
         fun resolveWidgetState(
             dayTypeLabel: String,
@@ -364,6 +499,7 @@ class RouteWidget : GlanceAppWidget() {
             routes: List<WidgetRoute>,
             riding: WidgetRidingCard?,
             upcomingBooking: WidgetBookingCard? = null,
+            paidBooking: WidgetPaidBookingCard? = null,
         ): WidgetState = when {
             riding != null -> WidgetState(
                 dayTypeLabel = dayTypeLabel,
@@ -372,6 +508,17 @@ class RouteWidget : GlanceAppWidget() {
                 mock = mock,
                 error = error,
                 riding = riding,
+                paidBooking = null,
+                upcomingBooking = null,
+            )
+            paidBooking != null -> WidgetState(
+                dayTypeLabel = dayTypeLabel,
+                routes = emptyList(),
+                updated = updated,
+                mock = mock,
+                error = error,
+                riding = null,
+                paidBooking = paidBooking,
                 upcomingBooking = null,
             )
             upcomingBooking != null -> WidgetState(
@@ -381,6 +528,7 @@ class RouteWidget : GlanceAppWidget() {
                 mock = mock,
                 error = error,
                 riding = null,
+                paidBooking = null,
                 upcomingBooking = upcomingBooking,
             )
             else -> WidgetState(
@@ -390,6 +538,7 @@ class RouteWidget : GlanceAppWidget() {
                 mock = mock,
                 error = error,
                 riding = null,
+                paidBooking = null,
                 upcomingBooking = null,
             )
         }
@@ -457,14 +606,18 @@ class RouteWidget : GlanceAppWidget() {
                     riding = ridingCard,
                 )
             } else {
-                val bookingSel = if (includeBooking) {
-                    runCatching { repo.activeWidgetBooking(TraRepository.now(), live) }.getOrNull()
+                val now = TraRepository.now()
+                val paidList = if (includeBooking) {
+                    runCatching { repo.scanPaidCalendarBookings(now.toLocalDateTime()) }.getOrDefault(emptyList())
+                } else emptyList()
+                val activePaid = if (includeBooking) {
+                    TraBookingV1Parser.selectActiveBooking(paidList, now)
                 } else null
-                val bookingCard = bookingSel?.let { sel ->
-                    val trainNo = sel.trip.trainNo
-                    buildBookingCard(sel, trainNo?.let { live?.trains?.get(it) })
+                val paidCard = activePaid?.let { booking ->
+                    val stations = runCatching { repo.stations() }.getOrDefault(emptyList())
+                    buildPaidBookingCard(booking, now.toLocalDateTime(), live, stations)
                 }
-                if (bookingCard != null) {
+                if (paidCard != null) {
                     resolveWidgetState(
                         dayTypeLabel = dayType.label,
                         updated = updated,
@@ -472,41 +625,60 @@ class RouteWidget : GlanceAppWidget() {
                         error = live?.error,
                         routes = emptyList(),
                         riding = null,
-                        upcomingBooking = bookingCard,
+                        paidBooking = paidCard,
                     )
                 } else {
-                    val selected = repo.selectedWidgetRoutes(dayType).take(2)
-                    val routes = selected.map { sel ->
-                        val r = sel.route
-                        val up = repo.upcoming(r.originId, r.destId, 4, live, prioritizeFavorites = true)
-                        WidgetRoute(
-                            originId = r.originId,
-                            destId = r.destId,
-                            title = r.title,
-                            reason = sel.reason,
-                            rows = up.options.map { o ->
-                                val first = o.journey.legs.first()
-                                buildRow(
-                                    scheduledDepMin = o.journey.departure,
-                                    scheduledArrMin = o.journey.arrival,
-                                    rawTypeName = first.trip.typeName,
-                                    trainNo = first.trip.trainNo,
-                                    delayMinutes = live?.trains?.get(first.trip.trainNo)?.delayMinutes,
-                                    transfer = !o.journey.isDirect,
-                                    isFavoriteTrain = o.journey.isDirect && first.trip.trainNo in up.favoriteTrainNos,
-                                )
-                            },
-                            emptyText = PinnedSummary(r, up).emptyText,
+                    val bookingSel = if (includeBooking) {
+                        runCatching { repo.activeWidgetBooking(now, live, paidList) }.getOrNull()
+                    } else null
+                    val bookingCard = bookingSel?.let { sel ->
+                        val trainNo = sel.trip.trainNo
+                        buildBookingCard(sel, trainNo?.let { live?.trains?.get(it) })
+                    }
+                    if (bookingCard != null) {
+                        resolveWidgetState(
+                            dayTypeLabel = dayType.label,
+                            updated = updated,
+                            mock = mock,
+                            error = live?.error,
+                            routes = emptyList(),
+                            riding = null,
+                            upcomingBooking = bookingCard,
+                        )
+                    } else {
+                        val selected = repo.selectedWidgetRoutes(dayType).take(2)
+                        val routes = selected.map { sel ->
+                            val r = sel.route
+                            val up = repo.upcoming(r.originId, r.destId, 4, live, prioritizeFavorites = true)
+                            WidgetRoute(
+                                originId = r.originId,
+                                destId = r.destId,
+                                title = r.title,
+                                reason = sel.reason,
+                                rows = up.options.map { o ->
+                                    val first = o.journey.legs.first()
+                                    buildRow(
+                                        scheduledDepMin = o.journey.departure,
+                                        scheduledArrMin = o.journey.arrival,
+                                        rawTypeName = first.trip.typeName,
+                                        trainNo = first.trip.trainNo,
+                                        delayMinutes = live?.trains?.get(first.trip.trainNo)?.delayMinutes,
+                                        transfer = !o.journey.isDirect,
+                                        isFavoriteTrain = o.journey.isDirect && first.trip.trainNo in up.favoriteTrainNos,
+                                    )
+                                },
+                                emptyText = PinnedSummary(r, up).emptyText,
+                            )
+                        }
+                        resolveWidgetState(
+                            dayTypeLabel = dayType.label,
+                            updated = updated,
+                            mock = mock,
+                            error = live?.error,
+                            routes = routes,
+                            riding = null,
                         )
                     }
-                    resolveWidgetState(
-                        dayTypeLabel = dayType.label,
-                        updated = updated,
-                        mock = mock,
-                        error = live?.error,
-                        routes = routes,
-                        riding = null,
-                    )
                 }
             }
         } catch (e: DataSourceException) {
@@ -557,6 +729,7 @@ class RouteWidget : GlanceAppWidget() {
         ) {
             when {
                 s.riding != null -> RidingContent(s.riding, s, spec)
+                s.paidBooking != null -> PaidBookingContent(s.paidBooking, s, spec)
                 s.upcomingBooking != null -> BookingContent(s.upcomingBooking, s, spec)
                 s.routes.isEmpty() -> EmptyStateContent(s, spec)
                 else -> {
@@ -575,6 +748,688 @@ class RouteWidget : GlanceAppWidget() {
                     }
                 }
             }
+        }
+    }
+
+    @Composable
+    private fun PaidBookingContent(
+        card: WidgetPaidBookingCard,
+        state: WidgetState,
+        spec: WidgetLayoutSpec,
+    ) {
+        val openTrain = actionStartActivity(paidBookingDetailIntent(card))
+
+        if (spec.isWide) {
+            // 寬版（4×3 / 4×4）頂部單列：青綠「已付款訂票」膠囊 + 日期 + 倒數 + 重整鈕
+            Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(modifier = GlanceModifier.clickable(openTrain)) {
+                    BookingBadgePill("已付款訂票", compact = false)
+                }
+                Text(
+                    text = card.dateLabel,
+                    style = TextStyle(
+                        color = GlancePalette.textSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    maxLines = 1,
+                    modifier = GlanceModifier.padding(start = 6.dp).clickable(openTrain),
+                )
+                Text(
+                    text = card.countdownText,
+                    style = TextStyle(
+                        color = GlancePalette.accent,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    maxLines = 1,
+                    modifier = GlanceModifier.padding(start = 6.dp, end = 6.dp).defaultWeight().clickable(openTrain),
+                )
+                RefreshCircleButton(compact = false)
+            }
+        } else {
+            // 窄版（2×3 / 2×2）頂部：第 1 列青綠膠囊＋精簡月/日＋重整鈕（雙位數如 12/20 也絕不省略）；第 2 列大字倒數
+            Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(modifier = GlanceModifier.clickable(openTrain)) {
+                    BookingBadgePill("已付款訂票", compact = true)
+                }
+                Spacer(GlanceModifier.defaultWeight().clickable(openTrain))
+                Text(
+                    text = card.shortDateLabel,
+                    style = TextStyle(
+                        color = GlancePalette.textSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    maxLines = 1,
+                    modifier = GlanceModifier.padding(end = 5.dp).clickable(openTrain),
+                )
+                RefreshCircleButton(compact = true)
+            }
+            if (spec.showHeaderMetaRow) {
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth().padding(top = 4.dp).clickable(openTrain),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = card.countdownText,
+                        style = TextStyle(
+                            color = GlancePalette.accent,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        maxLines = 1,
+                        modifier = GlanceModifier.defaultWeight(),
+                    )
+                }
+            }
+        }
+
+        when {
+            card.isTransfer && spec.mode == WidgetLayoutMode.COMPACT_HERO ->
+                PaidTransferCompactHeroBody(card, openTrain)
+            card.isTransfer && spec.isWide ->
+                PaidTransferWideBody(card, spec, openTrain)
+            card.isTransfer ->
+                PaidTransferCompact2x3Body(card, state, spec, openTrain)
+            else ->
+                PaidSingleLegBody(card, card.legs.first(), state, spec, openTrain)
+        }
+    }
+
+    @Composable
+    private fun PaidTransferCompact2x3Body(
+        card: WidgetPaidBookingCard,
+        state: WidgetState,
+        spec: WidgetLayoutSpec,
+        openTrain: androidx.glance.action.Action,
+    ) {
+        val visibleLegs = card.legs.take(2)
+        val tall = spec.maxRowsSingleRoute >= 3
+        visibleLegs.forEachIndexed { idx, leg ->
+            if (idx > 0) {
+                val transferText = card.transferSummaries.getOrNull(idx - 1)
+                if (!transferText.isNullOrBlank()) {
+                    Box(
+                        modifier = GlanceModifier
+                            .fillMaxWidth()
+                            .padding(top = if (tall) 6.dp else 4.dp)
+                            .clickable(openTrain),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        TransferConnectorPill(transferText, compact = false)
+                    }
+                }
+            }
+            val topPad = if (idx == 0) (if (tall) 8.dp else 5.dp) else (if (tall) 6.dp else 4.dp)
+            Box(modifier = GlanceModifier.fillMaxWidth().padding(top = topPad)) {
+                PaidLegCompactCard(
+                    leg = leg,
+                    highlight = leg.reserved || idx == visibleLegs.lastIndex,
+                    tall = tall,
+                    openTrain = openTrain,
+                )
+            }
+        }
+        if (card.legs.size > 2) {
+            Text(
+                text = "共 ${card.legs.size} 段 · 點擊查看完整行程",
+                style = TextStyle(
+                    color = GlancePalette.textSecondary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+                maxLines = 1,
+                modifier = GlanceModifier.padding(top = 4.dp).clickable(openTrain),
+            )
+        } else if (tall) {
+            Box(modifier = GlanceModifier.fillMaxWidth().padding(top = 7.dp)) {
+                Row(
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .background(GlancePalette.card)
+                        .cornerRadius(12.dp)
+                        .padding(horizontal = 9.dp, vertical = 6.dp)
+                        .clickable(openTrain),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "訂票 ${card.bookingCode}",
+                        style = TextStyle(
+                            color = GlancePalette.textPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        maxLines = 1,
+                        modifier = GlanceModifier.defaultWeight(),
+                    )
+                    Text(
+                        text = state.updated,
+                        style = TextStyle(
+                            color = GlancePalette.textSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun PaidLegCompactCard(
+        leg: WidgetPaidBookingLeg,
+        highlight: Boolean,
+        tall: Boolean,
+        openTrain: androidx.glance.action.Action,
+    ) {
+        val tightBadge = leg.trainType.length >= 4
+        Column(
+            modifier = GlanceModifier
+                .fillMaxWidth()
+                .background(if (highlight) GlancePalette.heroCard else GlancePalette.card)
+                .cornerRadius(14.dp)
+                .padding(horizontal = 9.dp, vertical = if (tall) 9.dp else 6.dp)
+                .clickable(openTrain),
+        ) {
+            // 第 1 列：車種膠囊 + 車次 + 起訖站
+            Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = GlanceModifier.defaultWeight(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TrainTypePill(
+                        trainType = leg.trainType,
+                        fontSp = if (tightBadge) 9 else 11,
+                        compact = true,
+                    )
+                    Text(
+                        text = leg.trainNo,
+                        style = TextStyle(
+                            color = GlancePalette.textPrimary,
+                            fontSize = if (tightBadge) 12.sp else 14.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        maxLines = 1,
+                        modifier = GlanceModifier.padding(start = 4.dp),
+                    )
+                }
+                Text(
+                    text = leg.compactRouteText,
+                    style = TextStyle(
+                        color = GlancePalette.textPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    maxLines = 1,
+                )
+            }
+
+            // 第 2 列：大字發車 → 抵達（誤點時紅字顯示預計抵達）＋ 誤點膠囊（有誤點時）
+            Row(
+                modifier = GlanceModifier.fillMaxWidth().padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = leg.timeRangeText,
+                    style = TextStyle(
+                        color = if (leg.isDelayed) GlancePalette.lateText else GlancePalette.textPrimary,
+                        fontSize = if (leg.isDelayed) 13.sp else 16.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    maxLines = 1,
+                    modifier = GlanceModifier.defaultWeight(),
+                )
+                if (leg.isDelayed) {
+                    StatusPill(leg.delayMinutes, fontSp = 10, compact = true)
+                }
+            }
+
+            // 第 3 列：座位（僅 seat 非空才顯示）
+            if (!leg.seat.isNullOrBlank()) {
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth().padding(top = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SeatPill(leg.seat, compact = false)
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun PaidTransferWideBody(
+        card: WidgetPaidBookingCard,
+        spec: WidgetLayoutSpec,
+        openTrain: androidx.glance.action.Action,
+    ) {
+        val visibleLegs = card.legs.take(2)
+        val expanded = spec.mode == WidgetLayoutMode.WIDE_EXPANDED
+        visibleLegs.forEachIndexed { idx, leg ->
+            if (idx > 0) {
+                val transferText = card.transferSummaries.getOrNull(idx - 1)
+                if (!transferText.isNullOrBlank()) {
+                    Box(
+                        modifier = GlanceModifier
+                            .fillMaxWidth()
+                            .padding(top = if (expanded) 9.dp else 6.dp)
+                            .clickable(openTrain),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        TransferConnectorPill(transferText, compact = false)
+                    }
+                }
+            }
+            val topPad = if (idx == 0) (if (expanded) 10.dp else 7.dp) else (if (expanded) 9.dp else 6.dp)
+            Box(modifier = GlanceModifier.fillMaxWidth().padding(top = topPad)) {
+                PaidLegWideCard(
+                    leg = leg,
+                    highlight = leg.reserved || idx == visibleLegs.lastIndex,
+                    expanded = expanded,
+                    bookingCode = if (idx == visibleLegs.lastIndex) card.bookingCode else null,
+                    openTrain = openTrain,
+                )
+            }
+        }
+    }
+
+    @Composable
+    private fun PaidLegWideCard(
+        leg: WidgetPaidBookingLeg,
+        highlight: Boolean,
+        expanded: Boolean,
+        bookingCode: String?,
+        openTrain: androidx.glance.action.Action,
+    ) {
+        Column(
+            modifier = GlanceModifier
+                .fillMaxWidth()
+                .background(if (highlight) GlancePalette.heroCard else GlancePalette.card)
+                .cornerRadius(16.dp)
+                .padding(horizontal = 13.dp, vertical = if (expanded) 12.dp else 9.dp)
+                .clickable(openTrain),
+        ) {
+            Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = GlanceModifier.defaultWeight(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TrainTypePill(leg.trainType, fontSp = 12, compact = false)
+                    Text(
+                        text = leg.trainNo,
+                        style = TextStyle(
+                            color = GlancePalette.textPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        maxLines = 1,
+                        modifier = GlanceModifier.padding(start = 6.dp),
+                    )
+                    Text(
+                        text = " ${leg.wideRouteText}",
+                        style = TextStyle(
+                            color = GlancePalette.textPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        maxLines = 1,
+                        modifier = GlanceModifier.padding(start = 4.dp),
+                    )
+                }
+                Text(
+                    text = leg.timeRangeText,
+                    style = TextStyle(
+                        color = if (leg.isDelayed) GlancePalette.lateText else GlancePalette.textPrimary,
+                        fontSize = if (leg.isDelayed) 15.sp else 17.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    maxLines = 1,
+                )
+            }
+
+            val showSecondRow = !leg.seat.isNullOrBlank() || leg.isDelayed || !bookingCode.isNullOrBlank()
+            if (showSecondRow) {
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth().padding(top = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (!leg.seat.isNullOrBlank()) {
+                        SeatPill(leg.seat, compact = false)
+                    }
+                    Spacer(GlanceModifier.defaultWeight())
+                    if (leg.isDelayed) {
+                        StatusPill(leg.delayMinutes, fontSp = 12, compact = true)
+                    } else if (!bookingCode.isNullOrBlank()) {
+                        Text(
+                            text = "訂票 $bookingCode",
+                            style = TextStyle(
+                                color = GlancePalette.textSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun PaidTransferCompactHeroBody(
+        card: WidgetPaidBookingCard,
+        openTrain: androidx.glance.action.Action,
+    ) {
+        val first = card.legs.first()
+        val last = card.legs.last()
+        val seat = card.legs.firstNotNullOfOrNull { it.seat }
+        val transferText = card.transferSummaries.firstOrNull()
+        Box(modifier = GlanceModifier.fillMaxWidth().padding(top = 5.dp)) {
+            Column(
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .background(GlancePalette.heroCard)
+                    .cornerRadius(14.dp)
+                    .padding(horizontal = 9.dp, vertical = 7.dp)
+                    .clickable(openTrain),
+            ) {
+                Text(
+                    text = "${card.routeTitle} · ${card.countdownText}",
+                    style = TextStyle(
+                        color = GlancePalette.textPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    maxLines = 1,
+                )
+                Text(
+                    text = "${first.depTime} → ${last.estimatedArr}",
+                    style = TextStyle(
+                        color = if (last.isDelayed) GlancePalette.lateText else GlancePalette.textPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    maxLines = 1,
+                    modifier = GlanceModifier.padding(top = 2.dp),
+                )
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth().padding(top = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (!transferText.isNullOrBlank()) {
+                        Text(
+                            text = transferText,
+                            style = TextStyle(
+                                color = GlancePalette.accent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            maxLines = 1,
+                            modifier = GlanceModifier.defaultWeight(),
+                        )
+                    }
+                    if (!seat.isNullOrBlank()) {
+                        SeatPill(seat, compact = true)
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun PaidSingleLegBody(
+        card: WidgetPaidBookingCard,
+        leg: WidgetPaidBookingLeg,
+        state: WidgetState,
+        spec: WidgetLayoutSpec,
+        openTrain: androidx.glance.action.Action,
+    ) {
+        val tall = spec.maxRowsSingleRoute >= 3
+        val tightBadge = leg.trainType.length >= 4
+
+        // 起訖站標題列
+        Row(
+            modifier = GlanceModifier
+                .fillMaxWidth()
+                .padding(top = if (spec.isWide) 6.dp else 4.dp)
+                .clickable(openTrain),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = card.routeTitle,
+                style = TextStyle(
+                    color = GlancePalette.textPrimary,
+                    fontSize = (if (spec.isWide) spec.routeTitleSp else 17).sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+                maxLines = 1,
+                modifier = GlanceModifier.defaultWeight(),
+            )
+        }
+
+        // 主角單段大字卡
+        Box(modifier = GlanceModifier.fillMaxWidth().padding(top = if (spec.isWide || tall) 7.dp else 5.dp)) {
+            Column(
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .background(GlancePalette.heroCard)
+                    .cornerRadius(16.dp)
+                    .padding(horizontal = if (spec.isWide) 12.dp else 10.dp, vertical = if (spec.isWide || tall) 10.dp else 8.dp)
+                    .clickable(openTrain),
+            ) {
+                if (spec.inlineHeroArrival) {
+                    Row(
+                        modifier = GlanceModifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            modifier = GlanceModifier.defaultWeight(),
+                            verticalAlignment = Alignment.Bottom,
+                        ) {
+                            Text(
+                                text = leg.depTime,
+                                style = TextStyle(
+                                    color = GlancePalette.textPrimary,
+                                    fontSize = spec.heroDepSp.sp,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = " ${leg.heroArrText}",
+                                style = TextStyle(
+                                    color = if (leg.isDelayed) GlancePalette.lateText else GlancePalette.textSecondary,
+                                    fontSize = spec.heroArrSp.sp,
+                                    fontWeight = if (leg.isDelayed) FontWeight.Bold else FontWeight.Medium,
+                                ),
+                                maxLines = 1,
+                                modifier = GlanceModifier.padding(bottom = 2.dp),
+                            )
+                        }
+                        if (leg.delayMinutes != null) {
+                            StatusPill(leg.delayMinutes, spec.statusSp)
+                        }
+                    }
+                    Row(
+                        modifier = GlanceModifier.fillMaxWidth().padding(top = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            modifier = GlanceModifier.defaultWeight(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TrainTypePill(leg.trainType, fontSp = 12, compact = false)
+                            Text(
+                                text = leg.trainNo,
+                                style = TextStyle(
+                                    color = GlancePalette.textPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                                maxLines = 1,
+                                modifier = GlanceModifier.padding(start = 6.dp),
+                            )
+                            if (!leg.seat.isNullOrBlank()) {
+                                Box(modifier = GlanceModifier.padding(start = 8.dp)) {
+                                    SeatPill(leg.seat, compact = false)
+                                }
+                            }
+                        }
+                        Text(
+                            text = if (leg.isDelayed && leg.scheduledArr != leg.estimatedArr) {
+                                "原表定 ${leg.scheduledArr}"
+                            } else {
+                                "訂票 ${card.bookingCode}"
+                            },
+                            style = TextStyle(
+                                color = GlancePalette.textSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            maxLines = 1,
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = GlanceModifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = leg.depTime,
+                            style = TextStyle(
+                                color = GlancePalette.textPrimary,
+                                fontSize = spec.heroDepSp.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            maxLines = 1,
+                            modifier = GlanceModifier.defaultWeight(),
+                        )
+                        if (leg.delayMinutes != null) {
+                            StatusPill(leg.delayMinutes, fontSp = 11, compact = true)
+                        }
+                    }
+                    Text(
+                        text = leg.heroArrText,
+                        style = TextStyle(
+                            color = if (leg.isDelayed) GlancePalette.lateText else GlancePalette.textSecondary,
+                            fontSize = spec.heroArrSp.sp,
+                            fontWeight = if (leg.isDelayed) FontWeight.Bold else FontWeight.Medium,
+                        ),
+                        maxLines = 1,
+                        modifier = GlanceModifier.padding(top = 2.dp),
+                    )
+                    Row(
+                        modifier = GlanceModifier.fillMaxWidth().padding(top = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TrainTypePill(
+                            trainType = leg.trainType,
+                            fontSp = if (tightBadge) 10 else 11,
+                            compact = tightBadge,
+                        )
+                        Text(
+                            text = leg.trainNo,
+                            style = TextStyle(
+                                color = GlancePalette.textPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            maxLines = 1,
+                            modifier = GlanceModifier.padding(start = 5.dp).defaultWeight(),
+                        )
+                        if (!leg.seat.isNullOrBlank()) {
+                            SeatPill(leg.seat, compact = true)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (spec.mode != WidgetLayoutMode.COMPACT_HERO) {
+            Box(modifier = GlanceModifier.fillMaxWidth().padding(top = if (tall || spec.isWide) 7.dp else 5.dp)) {
+                Row(
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .background(GlancePalette.card)
+                        .cornerRadius(14.dp)
+                        .padding(horizontal = 10.dp, vertical = if (tall || spec.isWide) 8.dp else 7.dp)
+                        .clickable(openTrain),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "訂票 ${card.bookingCode}",
+                        style = TextStyle(
+                            color = GlancePalette.textPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        maxLines = 1,
+                        modifier = GlanceModifier.defaultWeight(),
+                    )
+                    Text(
+                        text = if (spec.isWide) "點擊查看詳情 ›" else state.updated,
+                        style = TextStyle(
+                            color = GlancePalette.textSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun TransferConnectorPill(text: String, compact: Boolean) {
+        Box(
+            modifier = GlanceModifier
+                .background(GlancePalette.tagBg)
+                .cornerRadius(999.dp)
+                .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = if (compact) 2.dp else 3.dp),
+        ) {
+            Text(
+                text = "↓ $text",
+                style = TextStyle(
+                    color = GlancePalette.accent,
+                    fontSize = if (compact) 11.sp else 12.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+                maxLines = 1,
+            )
+        }
+    }
+
+    @Composable
+    private fun SeatPill(seat: String, compact: Boolean) {
+        Box(
+            modifier = GlanceModifier
+                .background(GlancePalette.tagBg)
+                .cornerRadius(6.dp)
+                .padding(horizontal = if (compact) 6.dp else 8.dp, vertical = 2.dp),
+        ) {
+            Text(
+                text = "座位 $seat",
+                style = TextStyle(
+                    color = GlancePalette.accent,
+                    fontSize = if (compact) 11.sp else 12.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+                maxLines = 1,
+            )
         }
     }
 

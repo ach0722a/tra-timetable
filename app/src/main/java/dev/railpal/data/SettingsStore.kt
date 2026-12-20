@@ -36,7 +36,7 @@ data class AppSettings(
     val workdayCustomized: Boolean = false,
     /** 是否啟用「自動偵測上車（搭乘中模式）」。預設關閉，開啟後僅在開車前後 15 分鐘靠近車站時短暫使用大約位置。 */
     val autoDetectRiding: Boolean = false,
-    /** 是否啟用「從行事曆自動辨識台鐵訂票」。預設關閉，僅讀取本機行事曆「台鐵付款提醒」標題。 */
+    /** 是否啟用「顯示行事曆訂票」。預設關閉，僅於本機記憶體解析 `TRA_BOOKING_V1` 已付款訂票與「台鐵付款提醒」事件。 */
     val calendarSyncEnabled: Boolean = false,
     /** 使用者是否曾關閉或拒絕首頁的行事曆引導卡；為 true 時不再重複打擾。 */
     val calendarPromptDismissed: Boolean = false,

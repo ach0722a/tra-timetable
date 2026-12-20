@@ -2,6 +2,7 @@ package dev.railpal
 
 import android.app.Application
 import android.content.Context
+import dev.railpal.data.CalendarChangeObserver
 import dev.railpal.data.TraRepository
 import dev.railpal.riding.AutoBoardingMonitorWorker
 import dev.railpal.riding.RidingNotifications
@@ -13,11 +14,22 @@ import dev.railpal.work.WidgetRefreshWorker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class RailPalApp : Application() {
     val repository: TraRepository by lazy { TraRepository(this) }
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    val calendarObserver: CalendarChangeObserver by lazy {
+        CalendarChangeObserver(
+            context = this,
+            isSyncEnabled = { repository.settings.current().calendarSyncEnabled },
+            onCalendarChanged = { repository.notifyCalendarChanged() },
+            scope = appScope,
+        )
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -28,6 +40,14 @@ class RailPalApp : Application() {
         WidgetRefreshWorker.schedule(this)
         WidgetMidnightWorker.scheduleNext(this)
         appScope.launch {
+            repository.settings.settings
+                .map { it.calendarSyncEnabled }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    calendarObserver.syncRegistration(enabled)
+                }
+        }
+        appScope.launch {
             val enabled = runCatching {
                 repository.settings.current().autoDetectRiding || repository.calendarRidingCandidates().isNotEmpty()
             }.getOrDefault(false)
@@ -37,5 +57,7 @@ class RailPalApp : Application() {
 
     companion object {
         fun repo(context: Context): TraRepository = (context.applicationContext as RailPalApp).repository
+        fun calendarObserver(context: Context): CalendarChangeObserver =
+            (context.applicationContext as RailPalApp).calendarObserver
     }
 }

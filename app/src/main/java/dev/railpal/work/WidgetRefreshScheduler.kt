@@ -39,6 +39,15 @@ object WidgetRefreshScheduler {
         val now = TraRepository.now()
         val nowMin = now.hour * 60 + now.minute
         val live = repo.cachedLive()
+        val paidBookingDeps = runCatching { repo.activePaidWidgetBooking(now) }.getOrNull()
+            ?.legs
+            ?.filter { it.departDateTime.toLocalDate() == now.toLocalDate() }
+            ?.map { leg ->
+                val depMin = leg.departDateTime.hour * 60 + leg.departDateTime.minute
+                val delay = live?.trains?.get(leg.trainNo)?.delayMinutes ?: 0
+                TrainEta.estimatedMinutes(depMin, delay)
+            }
+            .orEmpty()
         val bookingDep = runCatching { repo.activeWidgetBooking(now, live) }.getOrNull()
             ?.takeIf { it.isToday }
             ?.trip?.directLeg
@@ -48,6 +57,7 @@ object WidgetRefreshScheduler {
             }
         val routes = runCatching { repo.selectedWidgetRoutes(repo.dayType(now.toLocalDate())).take(2) }.getOrDefault(emptyList())
         val effectiveDeps = buildList {
+            addAll(paidBookingDeps)
             if (bookingDep != null) add(bookingDep)
             routes.forEach { sel ->
                 val up = runCatching {

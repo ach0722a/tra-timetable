@@ -29,6 +29,7 @@ import dev.railpal.data.db.FavoriteEntity
 import dev.railpal.data.db.FavoriteStationEntity
 import dev.railpal.data.db.FavoriteTrainEntity
 import dev.railpal.data.db.RouteUsageEntity
+import dev.railpal.domain.CalendarBookingParser
 import dev.railpal.domain.CalendarTripResolution
 import dev.railpal.domain.CoarseCoordinate
 import dev.railpal.domain.DayType
@@ -36,11 +37,13 @@ import dev.railpal.domain.FareClass
 import dev.railpal.domain.Journey
 import dev.railpal.domain.Leg
 import dev.railpal.domain.LocationOriginResolver
+import dev.railpal.domain.PaidCalendarBooking
 import dev.railpal.domain.ResolvedCalendarTrip
 import dev.railpal.domain.RidingDetector
 import dev.railpal.domain.RidingProgress
 import dev.railpal.domain.RidingSession
 import dev.railpal.domain.Station
+import dev.railpal.domain.StationTools
 import dev.railpal.domain.TimeParser
 import dev.railpal.domain.TrainClass
 import dev.railpal.domain.WidgetRule
@@ -124,6 +127,7 @@ data class UiState(
     val faresPending: Boolean = false,
     val pinned: List<PinnedSummary> = emptyList(),
     val favoriteTrainStatuses: List<FavoriteTrainStatus> = emptyList(),
+    val paidCalendarBookings: List<PaidCalendarBooking> = emptyList(),
     val calendarBookings: List<ResolvedCalendarTrip> = emptyList(),
     val pickingBooking: ResolvedCalendarTrip? = null,
     val pickingBookingOptions: List<JourneyOption> = emptyList(),
@@ -223,6 +227,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (v) {
             _state.update { it.copy(todayDayType = repo.dayType()) }
             viewModelScope.launch {
+                val calEnabled = runCatching { repo.settings.current().calendarSyncEnabled }.getOrDefault(false)
+                RailPalApp.calendarObserver(getApplication()).syncRegistration(calEnabled)
                 refreshCalendarBookings()
                 RouteWidget.updateIfDayStateChanged(getApplication())
                 WidgetRefreshScheduler.scheduleNext(getApplication())
@@ -247,9 +253,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
-            settings.map { it.calendarSyncEnabled }.distinctUntilChanged().drop(1).collect {
+            settings.map { it.calendarSyncEnabled }.distinctUntilChanged().drop(1).collect { enabled ->
+                RailPalApp.calendarObserver(getApplication()).syncRegistration(enabled)
                 refreshCalendarBookings()
                 RouteWidget.updateAllLocalOnly(getApplication())
+            }
+        }
+        viewModelScope.launch {
+            repo.calendarVersion.drop(1).collect {
+                refreshCalendarBookings()
             }
         }
         // 當日時刻表抓到（或下載狀態改變）時，用新的本機資料重新整理畫面
@@ -391,12 +403,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(favoriteTrainStatuses = statuses) }
     }
 
-    /** 掃描本機行事曆「台鐵付款提醒」並依三層順序解析班次（純本機記憶體，0 TDX 呼叫、0 log）。 */
+    /** 掃描本機行事曆訂票（`TRA_BOOKING_V1` 已付款優先，其次付款提醒備援；純本機記憶體，0 TDX 呼叫、0 log）。 */
     suspend fun refreshCalendarBookings() {
-        val list = runCatching { repo.resolveCalendarBookings() }.getOrDefault(emptyList())
-        _state.update { it.copy(calendarBookings = list) }
+        val paidList = runCatching { repo.scanPaidCalendarBookings() }.getOrDefault(emptyList())
+        val legacyList = runCatching { repo.resolveCalendarBookings(paidBookings = paidList) }.getOrDefault(emptyList())
+        _state.update { it.copy(paidCalendarBookings = paidList, calendarBookings = legacyList) }
         val today = TraRepository.now().toLocalDate()
-        val hasTodayBooking = list.any { it.isResolved && it.booking.rideDate == today }
+        val hasTodayBooking = paidList.any { it.date == today || it.legs.first().departDateTime.toLocalDate() == today } ||
+            legacyList.any { it.isResolved && it.booking.rideDate == today }
         val autoDetect = runCatching { repo.settings.current().autoDetectRiding }.getOrDefault(false)
         AutoBoardingMonitorWorker.syncSchedule(getApplication(), autoDetect || hasTodayBooking)
     }
@@ -405,10 +419,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         refreshCalendarBookings()
         RouteWidget.updateAllLocalOnly(getApplication())
         if (showToast) {
-            val count = _state.value.calendarBookings.size
+            val count = _state.value.paidCalendarBookings.size + _state.value.calendarBookings.size
             _state.update {
                 it.copy(
-                    message = if (count > 0) "已從行事曆辨識 $count 筆即將搭乘訂票" else "目前行事曆中沒有即將搭乘的台鐵付款提醒",
+                    message = if (count > 0) "已從行事曆辨識 $count 筆即將搭乘訂票" else "目前行事曆中沒有即將搭乘的台鐵訂票",
                 )
             }
         }
@@ -416,15 +430,36 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setCalendarSyncEnabled(enabled: Boolean) = viewModelScope.launch {
         repo.settings.setCalendarSyncEnabled(enabled)
+        RailPalApp.calendarObserver(getApplication()).syncRegistration(enabled)
         refreshCalendarBookings()
         RouteWidget.updateAllLocalOnly(getApplication())
         WidgetRefreshScheduler.scheduleNext(getApplication())
         _state.update {
             it.copy(
-                message = if (enabled) "已開啟行事曆自動辨識台鐵訂票（僅在本機記憶體解析）"
-                else "已關閉行事曆自動辨識台鐵訂票",
+                message = if (enabled) "已開啟顯示行事曆訂票（僅在本機記憶體解析）"
+                else "已關閉顯示行事曆訂票",
             )
         }
+    }
+
+    fun openPaidBookingDetail(booking: PaidCalendarBooking, twoPane: Boolean) {
+        val leg = booking.primaryDetailLeg
+        val stations = _state.value.stations
+        val stationIndex = buildMap {
+            for (s in stations) {
+                val key = StationTools.normalize(s.name)
+                if (key.isNotEmpty() && key !in this) put(key, s)
+            }
+        }
+        val originId = CalendarBookingParser.matchStation(leg.from, stationIndex)?.id
+        val destId = CalendarBookingParser.matchStation(leg.to, stationIndex)?.id
+        openBookingTrainFromWidget(
+            trainNo = leg.trainNo,
+            originId = originId,
+            destId = destId,
+            dateStr = leg.departDateTime.toLocalDate().toString(),
+            twoPane = twoPane,
+        )
     }
 
     fun dismissCalendarPrompt() = viewModelScope.launch {

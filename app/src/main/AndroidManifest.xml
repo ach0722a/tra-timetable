@@ -6,7 +6,7 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- 選配：僅當使用者在設定頁主動開啟「自動偵測上車」並同意說明後才會請求；拒絕仍保留手動「我在這班車上」 -->
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
-    <!-- 選配只讀：僅讀取本機行事曆中「台鐵付款提醒」標題，於記憶體解析即將搭乘班次與提醒付款，絕不上傳也不記 log -->
+    <!-- 選配只讀：僅在主人主動開啟「顯示行事曆訂票」後才請求，於本機記憶體解析 TRA_BOOKING_V1 與台鐵付款提醒事件，絕不上傳、不存非訂票行程、不記 log -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <!-- Android 13+ 搭乘中常駐進度通知與到站提醒 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

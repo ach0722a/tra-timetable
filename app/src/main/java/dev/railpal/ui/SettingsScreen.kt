@@ -152,18 +152,19 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modif
         ) {
             ElevatedCard {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("行事曆自動辨識台鐵訂票", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    val totalBookings = state.paidCalendarBookings.size + state.calendarBookings.size
+                    Text("顯示行事曆訂票", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("從行事曆自動辨識台鐵訂票", style = MaterialTheme.typography.titleSmall)
+                            Text("顯示行事曆訂票", style = MaterialTheme.typography.titleSmall)
                             Text(
                                 when {
                                     settings.calendarSyncEnabled && hasCalendarPerm ->
-                                        "已啟用（本機記憶體掃描，目前辨識 ${state.calendarBookings.size} 筆即將搭乘）"
+                                        "已啟用（本機記憶體掃描，目前辨識 $totalBookings 筆即將搭乘）"
                                     settings.calendarSyncEnabled ->
                                         "已開啟，但尚未取得行事曆讀取權限"
                                     else ->
-                                        "目前關閉；開啟後會自動顯示即將搭乘班次並提醒付款"
+                                        "目前關閉；開啟後才會請求行事曆權限並於首頁與 Widget 顯示訂票"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.secondary,
@@ -183,11 +184,11 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modif
                         )
                     }
                     Text(
-                        "僅讀取手機行事曆中「台鐵付款提醒」標題，用來自動顯示即將搭乘班次與提醒付款，絕不上傳也不記錄 log。",
+                        "僅讀取手機行事曆中含 TRA_BOOKING_V1 標記的台鐵已付款訂票與「台鐵付款提醒」事件，僅於手機記憶體即時解析，絕不上傳、絕不儲存非訂票行程、絕不記錄 log。",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Text(
-                        "若拒絕授權或關閉開關，App 會記住您的選擇不再重複詢問，其餘功能完全不受影響。",
+                        "預設關閉，絕不在啟動時主動要求權限；若拒絕授權或關閉開關，Widget 與首頁維持原有最愛路線行為。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -444,10 +445,10 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modif
     if (showCalendarPermDialog) {
         AlertDialog(
             onDismissRequest = { showCalendarPermDialog = false },
-            title = { Text("行事曆讀取權限說明") },
+            title = { Text("顯示行事曆訂票：權限說明") },
             text = {
                 Text(
-                    "僅讀取手機行事曆中「台鐵付款提醒」標題，用來自動顯示即將搭乘班次與提醒付款，絕不上傳也不記錄 log。\n\n" +
+                    "僅讀取手機行事曆中含 TRA_BOOKING_V1 標記的台鐵已付款訂票與「台鐵付款提醒」事件，僅在手機記憶體即時解析，絕不上傳、不儲存非訂票行程、不記錄 log。\n\n" +
                         "本功能只會讀取日曆（絕不修改或新增事件）。若不想授權，點「暫不開啟」即可，其餘查詢與 Widget 功能完全不受影響。",
                 )
             },

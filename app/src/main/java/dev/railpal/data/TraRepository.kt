@@ -30,12 +30,14 @@ import dev.railpal.domain.FareClass
 import dev.railpal.domain.Journey
 import dev.railpal.domain.JourneyPlanner
 import dev.railpal.domain.Leg
+import dev.railpal.domain.PaidCalendarBooking
 import dev.railpal.domain.ParsedCalendarBooking
 import dev.railpal.domain.ResolvedCalendarTrip
 import dev.railpal.domain.SelectedWidgetRoute
 import dev.railpal.domain.Station
 import dev.railpal.domain.StopTime
 import dev.railpal.domain.TaiwanCalendar
+import dev.railpal.domain.TraBookingV1Parser
 import dev.railpal.domain.TrainClass
 import dev.railpal.domain.TrainLive
 import dev.railpal.domain.Trip
@@ -58,6 +60,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.File
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
@@ -155,6 +158,13 @@ class TraRepository(private val context: Context) {
 
     /** 本機資料有更新（當日時刻表抓到等）時 +1，畫面據此重新查一次本機資料。 */
     val dataVersion = MutableStateFlow(0L)
+
+    /** 本機行事曆異動（由 CalendarChangeObserver 觸發）時 +1，畫面可即時重掃。 */
+    val calendarVersion = MutableStateFlow(0L)
+
+    fun notifyCalendarChanged() {
+        calendarVersion.update { it + 1 }
+    }
 
     /** 各日期當日時刻表的下載狀態。 */
     val dailyStates = MutableStateFlow<Map<LocalDate, LoadState>>(emptyMap())
@@ -591,16 +601,43 @@ class TraRepository(private val context: Context) {
     /** 全部清除搜尋歷史（我的最愛不受影響）。 */
     suspend fun clearHistory() = historyDao.deleteAll()
 
-    // ---- 行事曆台鐵付款提醒（僅於手機本機記憶體掃描與解析，絕不上傳、不記 log）----
+    // ---- 行事曆訂票（TRA_BOOKING_V1 已付款訂票 + 台鐵付款提醒備援；僅於本機記憶體解析，絕不上傳、不記 log）----
 
-    /** 掃描行事曆並依三層順序判斷即將搭乘車次（0 TDX 網路呼叫）。 */
-    suspend fun resolveCalendarBookings(today: LocalDate = now().toLocalDate()): List<ResolvedCalendarTrip> {
+    /** 掃描行事曆中尚未過期的 `TRA_BOOKING_V1` 已付款訂票（前 1 天緩衝至未來 14 天，0 TDX 網路呼叫）。 */
+    suspend fun scanPaidCalendarBookings(
+        now: LocalDateTime = now().toLocalDateTime(),
+    ): List<PaidCalendarBooking> {
+        if (!settings.current().calendarSyncEnabled) return emptyList()
+        if (!CalendarBookingScanner.hasCalendarPermission(context)) return emptyList()
+        val descriptions = CalendarBookingScanner.scanPaidBookingDescriptions(context, now.toLocalDate())
+        if (descriptions.isEmpty()) return emptyList()
+        return TraBookingV1Parser.parseUpcoming(descriptions, now)
+    }
+
+    /** 選出桌面 Widget 此刻應優先顯示的 `TRA_BOOKING_V1` 已付款訂票（出發前 24h ～ 抵達後 30m）。 */
+    suspend fun activePaidWidgetBooking(
+        now: ZonedDateTime = now(),
+    ): PaidCalendarBooking? {
+        val list = runCatching { scanPaidCalendarBookings(now.toLocalDateTime()) }.getOrDefault(emptyList())
+        if (list.isEmpty()) return null
+        return TraBookingV1Parser.selectActiveBooking(list, now)
+    }
+
+    /** 掃描行事曆「台鐵付款提醒」並依優先序判斷即將搭乘車次（自動濾除與 `TRA_BOOKING_V1` 重複者，0 TDX 網路呼叫）。 */
+    suspend fun resolveCalendarBookings(
+        today: LocalDate = now().toLocalDate(),
+        paidBookings: List<PaidCalendarBooking>? = null,
+    ): List<ResolvedCalendarTrip> {
         if (!settings.current().calendarSyncEnabled) return emptyList()
         if (!CalendarBookingScanner.hasCalendarPermission(context)) return emptyList()
         val rawEvents = CalendarBookingScanner.scanRawEvents(context, today)
         if (rawEvents.isEmpty()) return emptyList()
         val stations = runCatching { stations() }.getOrDefault(emptyList())
-        val parsed = CalendarBookingParser.parseAll(rawEvents, stations, today)
+        val rawParsed = CalendarBookingParser.parseAll(rawEvents, stations, today)
+        if (rawParsed.isEmpty()) return emptyList()
+
+        val paid = paidBookings ?: runCatching { scanPaidCalendarBookings() }.getOrDefault(emptyList())
+        val parsed = TraBookingV1Parser.deduplicateLegacyReminders(paid, rawParsed)
         if (parsed.isEmpty()) return emptyList()
 
         val savedSelections = calendarBookingStore.all()
@@ -670,21 +707,43 @@ class TraRepository(private val context: Context) {
         return CalendarTripResolver.directOptionsForBooking(booking, trips, fare)
     }
 
-    /** 選出桌面 Widget 此刻應優先顯示的預訂車次（前一天 18:00 起或乘車當天發車前／行駛中）。 */
+    /** 選出桌面 Widget 此刻應優先顯示的舊版付款提醒預訂車次（僅於無 `TRA_BOOKING_V1` 時作為備援）。 */
     suspend fun activeWidgetBooking(
         now: ZonedDateTime = now(),
         live: LiveSnapshot? = cachedLive(),
+        paidBookings: List<PaidCalendarBooking>? = null,
     ): WidgetBookingSelection? {
-        val resolved = runCatching { resolveCalendarBookings(now.toLocalDate()) }.getOrDefault(emptyList())
+        val resolved = runCatching { resolveCalendarBookings(now.toLocalDate(), paidBookings) }.getOrDefault(emptyList())
         if (resolved.isEmpty()) return null
         val delays = live?.trains?.mapValues { it.value.delayMinutes }.orEmpty()
         return CalendarTripResolver.selectForWidget(resolved, now, delays)
     }
 
-    /** 取出今日已認出的行事曆預訂班次，作為自動偵測上車最高優先候選（0 API 呼叫）。 */
+    /** 取出今日已認出的行事曆訂票班次（`TRA_BOOKING_V1` 第一段優先，其次付款提醒備援），作為自動偵測上車最高優先候選（0 API 呼叫）。 */
     suspend fun calendarRidingCandidates(date: LocalDate = now().toLocalDate()): List<CandidateTrip> {
-        val resolved = runCatching { resolveCalendarBookings(date) }.getOrDefault(emptyList())
-        return CalendarTripResolver.ridingCandidatesForDate(resolved, date)
+        if (!settings.current().calendarSyncEnabled) return emptyList()
+        if (!CalendarBookingScanner.hasCalendarPermission(context)) return emptyList()
+        val paid = runCatching { scanPaidCalendarBookings() }.getOrDefault(emptyList())
+        val out = ArrayList<CandidateTrip>()
+        val seen = HashSet<Pair<String, String>>()
+
+        if (paid.isNotEmpty()) {
+            val stations = runCatching { stations() }.getOrDefault(emptyList())
+            val trips = runCatching { localTimetable(date, fetchPriority = null).trips }.getOrDefault(emptyList())
+            for (cand in TraBookingV1Parser.ridingCandidatesForDate(paid, date, stations, trips)) {
+                if (seen.add(cand.trip.trainNo to cand.originStationId)) {
+                    out += cand
+                }
+            }
+        }
+
+        val resolved = runCatching { resolveCalendarBookings(date, paid) }.getOrDefault(emptyList())
+        for (cand in CalendarTripResolver.ridingCandidatesForDate(resolved, date)) {
+            if (seen.add(cand.trip.trainNo to cand.originStationId)) {
+                out += cand
+            }
+        }
+        return out
     }
 
     /**
