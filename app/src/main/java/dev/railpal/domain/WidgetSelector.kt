@@ -29,7 +29,7 @@ enum class WidgetRule(val label: String) {
     }
 }
 
-/** Widget 選出的路線與命中原因（用於在 Widget 上清楚標示，如「放假前一天」「自動學習」）。 */
+/** Widget 選出的路線與命中原因（用於在 Widget 上清楚標示，如「放假前一天」「常查路線」）。 */
 data class SelectedWidgetRoute(val route: RouteRef, val reason: String)
 
 /**
@@ -67,7 +67,7 @@ object WidgetRouteSelector {
 
         // 1b. 規則為「總是」的最愛路線
         favorites.filter { WidgetRule.parse(it.widgetRule) == WidgetRule.ALWAYS }
-            .forEach { add(it.toRoute(), WidgetRule.ALWAYS.label) }
+            .forEach { add(it.toRoute(), "最愛路線") }
 
         if (result.isNotEmpty()) return result
 
@@ -82,7 +82,7 @@ object WidgetRouteSelector {
             .sortedWith(compareByDescending<RouteUsageEntity> { it.count }.thenByDescending { it.lastUsed })
             .firstOrNull()
             ?.let { u ->
-                add(RouteRef(u.originId, u.originName, u.destId, u.destName), "自動學習（${dayType.label}）")
+                add(RouteRef(u.originId, u.originName, u.destId, u.destName), "常查路線")
                 return result
             }
 

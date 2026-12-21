@@ -103,7 +103,7 @@ class WidgetAndFavoriteTrainsTest {
             learnedForDayType = learnedWorkday,
         )
         assertEquals(listOf("新竹 → 臺北"), learned.map { it.route.title })
-        assertTrue(learned.first().reason.contains("自動學習"))
+        assertEquals("常查路線", learned.first().reason)
 
         // 3. 使用者在設定頁明確自訂上班日預設 → 優先於自動學習
         val custom = WidgetRouteSelector.select(

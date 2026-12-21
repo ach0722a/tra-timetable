@@ -67,7 +67,42 @@ data class WidgetLayoutSpec(
         return count to rows
     }
 
+    /**
+     * 路線標題字級：完整顯示路線（不出現「...」），站名較長時自動縮字，配合最多兩行。
+     */
+    fun titleSpFor(title: String): Int {
+        val len = title.replace(" ", "").length
+        val shrink = when {
+            len <= 5 -> 0
+            len <= 8 -> 2
+            else -> 4
+        }
+        return (routeTitleSp - shrink).coerceAtLeast(13)
+    }
+
+    /**
+     * 依班次卡高度挑出放得下的張數：轉乘卡多兩行（①② 兩段＋轉車站），
+     * 窄版算 2 張份量、寬版算 1.5 張份量，至少保留 1 張，確保各尺寸都不被裁切。
+     */
+    fun fitRows(transferFlags: List<Boolean>, maxRows: Int): Int {
+        if (transferFlags.isEmpty() || maxRows <= 0) return 0
+        val transferCost = if (isWide) 1.5 else 2.0
+        var used = 0.0
+        var count = 0
+        for (t in transferFlags) {
+            val cost = if (t) transferCost else 1.0
+            if (count > 0 && used + cost > maxRows + 1e-9) break
+            used += cost
+            count++
+            if (used >= maxRows) break
+        }
+        return count
+    }
+
     companion object {
+        /** 右上角時間的文字：清楚標示是「更新時間」。 */
+        fun updatedLabel(hhmm: String): String = if (hhmm.isBlank()) "" else "$hhmm 更新"
+
         const val WIDE_WIDTH_DP = 220f
         const val HERO_ONLY_HEIGHT_DP = 165f
         const val EXPANDED_HEIGHT_DP = 260f

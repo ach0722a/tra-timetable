@@ -7,6 +7,7 @@ import dev.railpal.R
 import dev.railpal.RailPalApp
 import dev.railpal.data.AppSettings
 import dev.railpal.data.BoardEntry
+import dev.railpal.data.CalendarBookingScanner
 import dev.railpal.data.DataSourceException
 import dev.railpal.data.FavoriteTrainStatus
 import dev.railpal.data.JourneyOption
@@ -39,6 +40,7 @@ import dev.railpal.domain.Leg
 import dev.railpal.domain.LocationOriginResolver
 import dev.railpal.domain.PaidCalendarBooking
 import dev.railpal.domain.ResolvedCalendarTrip
+import dev.railpal.domain.RowLabels
 import dev.railpal.domain.RidingDetector
 import dev.railpal.domain.RidingProgress
 import dev.railpal.domain.RidingSession
@@ -129,6 +131,8 @@ data class UiState(
     val favoriteTrainStatuses: List<FavoriteTrainStatus> = emptyList(),
     val paidCalendarBookings: List<PaidCalendarBooking> = emptyList(),
     val calendarBookings: List<ResolvedCalendarTrip> = emptyList(),
+    /** 上次讀取行事曆的時間（hh:mm）；尚未讀取或未開啟時為 null。 */
+    val calendarLastScan: String? = null,
     val pickingBooking: ResolvedCalendarTrip? = null,
     val pickingBookingOptions: List<JourneyOption> = emptyList(),
     val pickingBookingLoading: Boolean = false,
@@ -407,7 +411,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun refreshCalendarBookings() {
         val paidList = runCatching { repo.scanPaidCalendarBookings() }.getOrDefault(emptyList())
         val legacyList = runCatching { repo.resolveCalendarBookings(paidBookings = paidList) }.getOrDefault(emptyList())
-        _state.update { it.copy(paidCalendarBookings = paidList, calendarBookings = legacyList) }
+        val scanned = runCatching {
+            repo.settings.current().calendarSyncEnabled && CalendarBookingScanner.hasCalendarPermission(getApplication())
+        }.getOrDefault(false)
+        val scanTime = TraRepository.now().let { "%02d:%02d".format(it.hour, it.minute) }
+        _state.update {
+            it.copy(
+                paidCalendarBookings = paidList,
+                calendarBookings = legacyList,
+                calendarLastScan = if (scanned) scanTime else null,
+            )
+        }
         val today = TraRepository.now().toLocalDate()
         val hasTodayBooking = paidList.any { it.date == today || it.legs.first().departDateTime.toLocalDate() == today } ||
             legacyList.any { it.isResolved && it.booking.rideDate == today }
@@ -422,7 +436,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val count = _state.value.paidCalendarBookings.size + _state.value.calendarBookings.size
             _state.update {
                 it.copy(
-                    message = if (count > 0) "已從行事曆辨識 $count 筆即將搭乘訂票" else "目前行事曆中沒有即將搭乘的台鐵訂票",
+                    message = RowLabels.calendarScanStatus(it.calendarLastScan, it.paidCalendarBookings.size) +
+                        if (count > it.paidCalendarBookings.size) "（另有 ${count - it.paidCalendarBookings.size} 筆付款提醒）" else "",
                 )
             }
         }
@@ -823,7 +838,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun clearAutoLearning() = viewModelScope.launch {
         repo.clearAutoLearning()
         RouteWidget.updateAllLocalOnly(getApplication())
-        _state.update { it.copy(message = "已清除自動學習紀錄") }
+        _state.update { it.copy(message = "已清除常查路線紀錄") }
     }
 
     /** 設定頁即時預覽不同日期類型的 Widget 顯示狀態（0 次 TDX API 呼叫）。 */

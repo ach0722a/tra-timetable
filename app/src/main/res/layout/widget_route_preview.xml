@@ -59,7 +59,7 @@
             android:layout_weight="1"
             android:gravity="end"
             android:maxLines="1"
-            android:text="17:20"
+            android:text="17:20 更新"
             android:textColor="@color/widget_text_secondary"
             android:textSize="11sp" />
     </LinearLayout>
@@ -122,9 +122,9 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginEnd="4dp"
-                android:text="★"
+                android:text="你常搭"
                 android:textColor="@color/widget_star"
-                android:textSize="13sp"
+                android:textSize="10sp"
                 android:textStyle="bold" />
 
             <TextView

@@ -31,6 +31,7 @@ import dev.railpal.domain.CalendarTripResolution
 import dev.railpal.domain.Leg
 import dev.railpal.domain.PaidCalendarBooking
 import dev.railpal.domain.ResolvedCalendarTrip
+import dev.railpal.domain.RowLabels
 import dev.railpal.domain.RidingProgress
 import dev.railpal.domain.TraBookingV1Parser
 import dev.railpal.domain.TrainClass
@@ -284,7 +285,15 @@ fun HomeScreen(
                 items(state.pinned, key = { "p" + it.route.favoriteId + it.route.originId + it.route.destId }) { p ->
                     FavoriteCard(p, state, onClick = { vm.searchRoute(p.route.originId, p.route.destId) })
                 }
-                items(state.favoriteTrainStatuses, key = { "ft" + it.favorite.id }) { st ->
+                // 已在上方路線卡以「你常搭」列出的最愛車次不再重複顯示單張卡（完整清單在「我的最愛」頁）
+                val shownTrainNos = state.pinned.flatMap { p ->
+                    p.next.filter { it.journey.isDirect }.map { it.journey.legs.first().trip.trainNo }
+                }.toSet()
+                val extraTrains = state.favoriteTrainStatuses.filter { st ->
+                    st.favorite.trainNo !in shownTrainNos &&
+                        state.pinned.none { it.route.originId == st.favorite.originId && it.route.destId == st.favorite.destId }
+                }
+                items(extraTrains, key = { "ft" + it.favorite.id }) { st ->
                     FavoriteTrainCard(
                         status = st,
                         state = state,
@@ -516,9 +525,10 @@ private fun SectionTitle(text: String, icon: ImageVector, modifier: Modifier = M
     }
 }
 
-/** 我的最愛卡片：下一班（車種、車次、出發 → 抵達）與誤點狀態，全部用本機的全線時刻與即時資料計算。 */
+/** 我的最愛路線卡片：每列前面標明是什麼（你常搭／下一班／再下一班／轉乘方案），轉乘列出 ①② 兩段與轉車站。 */
 @Composable
 private fun FavoriteCard(p: PinnedSummary, state: UiState, onClick: () -> Unit) {
+    val stationNames = remember(state.stations) { state.stations.associate { it.id to it.name } }
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(12.dp),
@@ -533,7 +543,7 @@ private fun FavoriteCard(p: PinnedSummary, state: UiState, onClick: () -> Unit) 
                 Text(p.route.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 if (p.route.widgetRule != dev.railpal.domain.WidgetRule.NONE) {
                     Text(
-                        p.route.widgetRule.label,
+                        "桌面：${p.route.widgetRule.label}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.padding(end = if (p.general && p.next.isNotEmpty()) 6.dp else 0.dp),
@@ -547,40 +557,81 @@ private fun FavoriteCard(p: PinnedSummary, state: UiState, onClick: () -> Unit) 
                 Text(p.emptyText, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
             }
             val favNos = p.upcoming?.favoriteTrainNos.orEmpty()
+            val labels = RowLabels.labels(p.next.map { it.journey }, favNos)
             p.next.forEachIndexed { i, o ->
                 val first = o.journey.legs.first()
-                val isFavTrain = o.journey.isDirect && first.trip.trainNo in favNos
                 val live = state.live?.trains?.get(first.trip.trainNo)
-                val delayed = TrainEta.isDelayed(live?.delayMinutes)
-                Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (isFavTrain) {
-                        Text(
-                            "★ ",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.secondary,
-                            fontWeight = FontWeight.Bold,
-                        )
+                val lastLive = state.live?.trains?.get(o.journey.legs.last().trip.trainNo)
+                val arrDelay = if (o.journey.isDirect) live?.delayMinutes else lastLive?.delayMinutes
+                val delayed = TrainEta.isDelayed(arrDelay)
+                val big = i == 0
+                Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RowKindChip(labels[i])
+                    Spacer(Modifier.width(8.dp))
+                    if (o.journey.isDirect) {
+                        TrainBadge(first.trip)
+                        Spacer(Modifier.width(8.dp))
                     }
-                    TrainBadge(first.trip)
-                    Spacer(Modifier.width(10.dp))
                     Text(
                         "${TimeParser.format(o.journey.departure)} → ",
-                        style = if (i == 0) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge,
-                        fontWeight = if (i == 0) FontWeight.Bold else FontWeight.Normal,
+                        style = if (big) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge,
+                        fontWeight = if (big) FontWeight.Bold else FontWeight.Normal,
                     )
                     Text(
-                        if (delayed) TrainEta.formatEstimatedTime(o.journey.arrival, live?.delayMinutes) else TimeParser.format(o.journey.arrival),
-                        style = if (i == 0) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge,
-                        fontWeight = if (i == 0 || delayed) FontWeight.Bold else FontWeight.Normal,
+                        if (delayed) TrainEta.formatEstimatedTime(o.journey.arrival, arrDelay) else TimeParser.format(o.journey.arrival),
+                        style = if (big) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge,
+                        fontWeight = if (big || delayed) FontWeight.Bold else FontWeight.Normal,
                         color = if (delayed) RailColors.late else MaterialTheme.colorScheme.onSurface,
                     )
-                    if (!o.journey.isDirect) Text(" 轉乘", style = MaterialTheme.typography.labelMedium)
                     Box(Modifier.weight(1f))
                     DelayChip(live)
+                }
+                if (!o.journey.isDirect) {
+                    Column(Modifier.padding(start = 12.dp, top = 4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            o.journey.legs.forEachIndexed { li, leg ->
+                                if (li > 0) Text("  →  ", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(RowLabels.circled(li + 1) + " ", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                TrainBadge(leg.trip)
+                            }
+                        }
+                        RowLabels.transferStationText(o.journey) { stationNames[it] }?.let {
+                            Text(
+                                it,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+/** 最愛卡每列前面的小標（固定寬度，讓各列對齊）。 */
+@Composable
+private fun RowKindChip(label: String) {
+    val (bg, fg) = when (label) {
+        RowLabels.FAVORITE -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
+        RowLabels.TRANSFER -> MaterialTheme.colorScheme.surfaceContainerHighest to MaterialTheme.colorScheme.onSurfaceVariant
+        RowLabels.NEXT -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Text(
+        label,
+        color = fg,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        softWrap = false,
+        textAlign = TextAlign.Center,
+        modifier = Modifier
+            .width(60.dp)
+            .background(bg, RoundedCornerShape(6.dp))
+            .padding(vertical = 2.dp),
+    )
 }
 
 @Composable
@@ -649,7 +700,7 @@ private fun PaidUpcomingBookingCard(
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "已付款訂票",
+                    "已付款車票",
                     color = MaterialTheme.colorScheme.onPrimary,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
@@ -739,7 +790,7 @@ private fun PaidUpcomingBookingCard(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            if (delayed) {
+                            if (live != null) {
                                 DelayChip(live)
                             }
                         }
