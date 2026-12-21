@@ -142,6 +142,8 @@ data class UiState(
     val boardLoading: Boolean = false,
     val stack: List<Screen> = listOf(Screen.HOME),
     val message: String? = null,
+    /** 剛隱藏的車票鍵：MainActivity 顯示帶「復原」的 Snackbar 後清除。 */
+    val undoHideKey: String? = null,
     /** 沒有直達車時自動改列轉乘方案。 */
     val autoTransfer: Boolean = false,
 ) {
@@ -441,6 +443,38 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
         }
+    }
+
+    /** 已隱藏（退票或不搭了）的車票鍵集合；設定頁顯示「已隱藏 N 張票」。 */
+    val hiddenTickets: StateFlow<Set<String>> =
+        repo.calendarBookingStore.hiddenTicketsFlow.stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
+    /** 首頁「不搭了」：隱藏這張票，首頁、Widget、自動偵測上車都拿掉，並提供復原。 */
+    fun hidePaidTicket(booking: PaidCalendarBooking) = viewModelScope.launch {
+        val key = repo.hidePaidTicket(booking)
+        _state.update { st -> st.copy(paidCalendarBookings = st.paidCalendarBookings.filterNot { it.bookingCode == booking.bookingCode && it.date == booking.date }) }
+        afterHiddenChanged()
+        _state.update { it.copy(undoHideKey = key) }
+    }
+
+    fun undoHidePaidTicket(key: String) = viewModelScope.launch {
+        repo.unhidePaidTicket(key)
+        afterHiddenChanged()
+    }
+
+    fun consumeUndoHide() = _state.update { it.copy(undoHideKey = null) }
+
+    /** 設定頁「全部顯示」：清掉所有隱藏紀錄。 */
+    fun showAllHiddenTickets() = viewModelScope.launch {
+        val n = hiddenTickets.value.size
+        repo.clearHiddenPaidTickets()
+        afterHiddenChanged()
+        _state.update { it.copy(message = "已重新顯示 $n 張票") }
+    }
+
+    private suspend fun afterHiddenChanged() {
+        refreshCalendarBookings()
+        RouteWidget.updateAllLocalOnly(getApplication())
     }
 
     fun setCalendarSyncEnabled(enabled: Boolean) = viewModelScope.launch {

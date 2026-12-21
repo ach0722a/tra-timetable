@@ -30,6 +30,7 @@ import dev.railpal.domain.FareClass
 import dev.railpal.domain.Journey
 import dev.railpal.domain.JourneyPlanner
 import dev.railpal.domain.Leg
+import dev.railpal.domain.HiddenTickets
 import dev.railpal.domain.PaidCalendarBooking
 import dev.railpal.domain.ParsedCalendarBooking
 import dev.railpal.domain.ResolvedCalendarTrip
@@ -610,9 +611,27 @@ class TraRepository(private val context: Context) {
         if (!settings.current().calendarSyncEnabled) return emptyList()
         if (!CalendarBookingScanner.hasCalendarPermission(context)) return emptyList()
         val descriptions = CalendarBookingScanner.scanPaidBookingDescriptions(context, now.toLocalDate())
+        // 行事曆事件被刪掉時自動清掉對應的隱藏紀錄
+        val hidden = calendarBookingStore.hiddenTickets()
+        if (hidden.isNotEmpty()) {
+            val present = descriptions.mapNotNull { TraBookingV1Parser.parse(it) }.map { HiddenTickets.key(it) }.toSet()
+            val kept = HiddenTickets.prune(hidden, present)
+            if (kept.size != hidden.size) calendarBookingStore.retainHiddenTickets(kept)
+        }
         if (descriptions.isEmpty()) return emptyList()
-        return TraBookingV1Parser.parseUpcoming(descriptions, now)
+        return HiddenTickets.filterVisible(TraBookingV1Parser.parseUpcoming(descriptions, now), hidden)
     }
+
+    /** 隱藏一張已付款車票（退票或不搭了）：首頁、Widget、自動偵測上車都不再使用。 */
+    suspend fun hidePaidTicket(booking: PaidCalendarBooking): String {
+        val key = HiddenTickets.key(booking)
+        calendarBookingStore.hideTicket(key)
+        return key
+    }
+
+    suspend fun unhidePaidTicket(key: String) = calendarBookingStore.unhideTicket(key)
+
+    suspend fun clearHiddenPaidTickets() = calendarBookingStore.clearHiddenTickets()
 
     /** 選出桌面 Widget 此刻應優先顯示的 `TRA_BOOKING_V1` 已付款訂票（出發前 24h ～ 抵達後 30m）。 */
     suspend fun activePaidWidgetBooking(
@@ -637,7 +656,10 @@ class TraRepository(private val context: Context) {
         if (rawParsed.isEmpty()) return emptyList()
 
         val paid = paidBookings ?: runCatching { scanPaidCalendarBookings() }.getOrDefault(emptyList())
-        val parsed = TraBookingV1Parser.deduplicateLegacyReminders(paid, rawParsed)
+        val parsed = HiddenTickets.filterLegacy(
+            TraBookingV1Parser.deduplicateLegacyReminders(paid, rawParsed),
+            calendarBookingStore.hiddenTickets(),
+        )
         if (parsed.isEmpty()) return emptyList()
 
         val savedSelections = calendarBookingStore.all()

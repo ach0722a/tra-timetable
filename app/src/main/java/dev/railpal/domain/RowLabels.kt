@@ -64,4 +64,8 @@ object RowLabels {
     /** 設定頁行事曆讀取狀態文字。 */
     fun calendarScanStatus(lastScan: String?, paidCount: Int): String =
         if (lastScan == null) "尚未讀取行事曆" else "上次讀行事曆 $lastScan，找到 $paidCount 筆已付款訂票"
+
+    /** 設定頁「已隱藏 N 張票 · 全部顯示」左側文字；N=0 回 null（不顯示這行）。 */
+    fun hiddenTicketsLabel(count: Int): String? =
+        if (count <= 0) null else "已隱藏 $count 張票"
 }

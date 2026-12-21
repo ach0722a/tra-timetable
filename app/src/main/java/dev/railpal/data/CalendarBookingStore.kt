@@ -3,6 +3,7 @@ package dev.railpal.data
 import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.railpal.domain.CalendarTripResolver
 import dev.railpal.domain.PendingBooking
@@ -38,6 +39,39 @@ interface CalendarBookingSelectionStore {
 class CalendarBookingStore(private val context: Context) : CalendarBookingSelectionStore {
     private val json = Json { ignoreUnknownKeys = true }
     private val pendingKey = stringPreferencesKey("pending_bookings_json")
+    private val hiddenKey = stringSetPreferencesKey("hidden_tickets")
+
+    /** 已隱藏（退票或不搭了）的車票鍵集合（`HiddenTickets.key`）。 */
+    val hiddenTicketsFlow: Flow<Set<String>> = context.calendarBookingStore.data.map { it[hiddenKey].orEmpty() }
+
+    suspend fun hiddenTickets(): Set<String> = hiddenTicketsFlow.first()
+
+    suspend fun hideTicket(key: String) {
+        if (key.isBlank()) return
+        context.calendarBookingStore.edit { it[hiddenKey] = it[hiddenKey].orEmpty() + key }
+    }
+
+    suspend fun unhideTicket(key: String) {
+        context.calendarBookingStore.edit { prefs ->
+            val remaining = prefs[hiddenKey].orEmpty() - key
+            if (remaining.isEmpty()) prefs.remove(hiddenKey) else prefs[hiddenKey] = remaining
+        }
+    }
+
+    suspend fun clearHiddenTickets() {
+        context.calendarBookingStore.edit { it.remove(hiddenKey) }
+    }
+
+    /** 以 [keep] 取代隱藏集合（只在內容變少時才寫入）。 */
+    suspend fun retainHiddenTickets(keep: Set<String>) {
+        context.calendarBookingStore.edit { prefs ->
+            val current = prefs[hiddenKey].orEmpty()
+            val next = current.intersect(keep)
+            if (next.size != current.size) {
+                if (next.isEmpty()) prefs.remove(hiddenKey) else prefs[hiddenKey] = next
+            }
+        }
+    }
 
     private fun keyFor(bookingCode: String) = stringPreferencesKey(PREFIX + bookingCode.trim())
 

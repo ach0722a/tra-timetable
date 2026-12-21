@@ -168,6 +168,7 @@ fun HomeScreen(
                     state = state,
                     onOpenDetail = { vm.openPaidBookingDetail(paid, twoPane) },
                     onOpenBookingRecord = { BookingLauncher.openBookingRecord(ctx, paid.bookingCode) },
+                    onHide = { vm.hidePaidTicket(paid) },
                 )
             }
             items(state.calendarBookings, key = { "cal_${it.booking.bookingCode}" }) { calTrip ->
@@ -679,7 +680,16 @@ private fun PaidUpcomingBookingCard(
     state: UiState,
     onOpenDetail: () -> Unit,
     onOpenBookingRecord: () -> Unit,
+    onHide: () -> Unit,
 ) {
+    var confirmHide by remember { mutableStateOf(false) }
+    if (confirmHide) {
+        HideTicketDialog(
+            booking = booking,
+            onConfirm = { confirmHide = false; onHide() },
+            onDismiss = { confirmHide = false },
+        )
+    }
     val now = TraRepository.now().toLocalDateTime()
     val today = now.toLocalDate()
     val dateBadge = when (booking.date) {
@@ -829,6 +839,13 @@ private fun PaidUpcomingBookingCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
+                TextButton(
+                    onClick = { confirmHide = true },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.height(36.dp),
+                ) {
+                    Text("不搭了", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                }
                 OutlinedButton(
                     onClick = onOpenBookingRecord,
                     shape = RoundedCornerShape(10.dp),
@@ -1157,4 +1174,33 @@ private fun HistoryRow(h: HistoryEntity, onClick: () -> Unit, onDelete: () -> Un
             IconButton(onClick = onDelete) { Icon(Icons.Outlined.Delete, "刪除這筆搜尋紀錄") }
         }
     }
+}
+
+/** 「不搭了」確認對話框：確定後這張票從首頁、Widget、自動偵測上車拿掉（可於 Snackbar 或設定頁復原）。 */
+@Composable
+private fun HideTicketDialog(
+    booking: PaidCalendarBooking,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("不顯示這張票？") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("退票或不搭了的話，這張票會從首頁、桌面 Widget 和自動偵測上車拿掉。")
+                Text(
+                    "${TraBookingV1Parser.formatDateWithWeekday(booking.date)}　${booking.routeTitle}",
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    "行事曆不會被修改；之後可在設定頁「全部顯示」復原。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("不顯示") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
 }

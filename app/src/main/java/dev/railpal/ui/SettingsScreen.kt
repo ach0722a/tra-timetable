@@ -86,6 +86,7 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modif
     val favTrains by vm.favoriteTrains.collectAsState()
     val routeUsage by vm.routeUsage.collectAsState()
     val favStations by vm.favoriteStations.collectAsState()
+    val hiddenTickets by vm.hiddenTickets.collectAsState()
     var id by remember { mutableStateOf("") }
     var secret by remember { mutableStateOf("") }
     var pickingWorkday by remember { mutableStateOf(false) }
@@ -196,6 +197,17 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modif
                             OutlinedButton(onClick = { vm.rescanCalendarBookings(showToast = true) }) {
                                 Text("立即重讀")
                             }
+                        }
+                    }
+                    RowLabels.hiddenTicketsLabel(hiddenTickets.size)?.let { label ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = { vm.showAllHiddenTickets() }) { Text("全部顯示") }
                         }
                     }
                     Text(

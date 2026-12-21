@@ -36,7 +36,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -197,6 +199,17 @@ fun App(vm: MainViewModel, twoPane: Boolean) {
         state.message?.let {
             snackbar.showSnackbar(it)
             vm.consumeMessage()
+        }
+    }
+    LaunchedEffect(state.undoHideKey) {
+        state.undoHideKey?.let { key ->
+            val result = snackbar.showSnackbar(
+                message = "已隱藏這張票",
+                actionLabel = "復原",
+                duration = SnackbarDuration.Short,
+            )
+            vm.consumeUndoHide()
+            if (result == SnackbarResult.ActionPerformed) vm.undoHidePaidTicket(key)
         }
     }
     BackHandler(enabled = state.stack.size > 1 || (twoPane && state.selected != null)) { vm.back() }
