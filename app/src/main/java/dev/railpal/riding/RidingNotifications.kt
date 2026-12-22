@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import dev.railpal.R
+import dev.railpal.data.db.TripRecordEntity
 import dev.railpal.domain.RidingProgress
 import dev.railpal.domain.ScoredCandidate
 import dev.railpal.ui.MainActivity
@@ -27,9 +28,12 @@ object RidingNotifications {
     const val CHANNEL_ONGOING = "riding_ongoing"
     const val CHANNEL_ALERTS = "riding_alerts"
 
+    const val CHANNEL_TRIPS = "trip_records"
+
     const val NOTIF_ID_ONGOING = 3001
     const val NOTIF_ID_ALIGHTING_ALERT = 3002
     const val NOTIF_ID_CONFIRM_BOARDING = 3003
+    const val NOTIF_ID_TRIP_QUESTION = 3004
 
     fun ensureChannels(context: Context) {
         val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -52,6 +56,11 @@ object RidingNotifications {
         }
         mgr.createNotificationChannel(ongoing)
         mgr.createNotificationChannel(alerts)
+        mgr.createNotificationChannel(
+            NotificationChannel(CHANNEL_TRIPS, "搭車紀錄", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "沒到站就結束搭乘時，問你有沒有搭完"
+            },
+        )
     }
 
     fun hasNotificationPermission(context: Context): Boolean {
@@ -221,6 +230,34 @@ object RidingNotifications {
             .addAction(0, "略過", dismissPi)
             .build()
         runCatching { NotificationManagerCompat.from(context).notify(NOTIF_ID_CONFIRM_BOARDING, notif) }
+    }
+
+    /** 沒到站就結束：問「有搭完嗎」，點開到搭車紀錄頁回答。 */
+    fun postTripQuestion(context: Context, record: TripRecordEntity) {
+        if (!hasNotificationPermission(context)) return
+        ensureChannels(context)
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_OPEN_TRIPS, true)
+        }
+        val pi = PendingIntent.getActivity(
+            context,
+            401,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notif = NotificationCompat.Builder(context, CHANNEL_TRIPS)
+            .setSmallIcon(R.drawable.ic_notif_train)
+            .setContentTitle("${record.displayType} ${record.trainNo} 次，有搭完嗎？")
+            .setContentText("${record.originName} → ${record.destName}，回答後才會列入搭車紀錄")
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .build()
+        runCatching { NotificationManagerCompat.from(context).notify(NOTIF_ID_TRIP_QUESTION, notif) }
+    }
+
+    fun cancelTripQuestion(context: Context) {
+        runCatching { NotificationManagerCompat.from(context).cancel(NOTIF_ID_TRIP_QUESTION) }
     }
 
     fun cancelAllRidingNotifications(context: Context) {

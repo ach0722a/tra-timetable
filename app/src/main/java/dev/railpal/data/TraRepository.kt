@@ -12,6 +12,7 @@ import dev.railpal.data.db.HistoryEntity
 import dev.railpal.data.db.RouteUsageEntity
 import dev.railpal.data.db.StationEntity
 import dev.railpal.data.db.TripEntity
+import dev.railpal.data.db.TripRecordEntity
 import dev.railpal.data.mock.MockDataSource
 import dev.railpal.data.tdx.TdxCredentials
 import dev.railpal.data.tdx.TdxCallCounter
@@ -26,6 +27,7 @@ import dev.railpal.domain.CandidateTrip
 import dev.railpal.domain.DayType
 import dev.railpal.domain.DelayMerger
 import dev.railpal.riding.RidingStore
+import dev.railpal.riding.TripRecorder
 import dev.railpal.domain.FareClass
 import dev.railpal.domain.Journey
 import dev.railpal.domain.JourneyPlanner
@@ -130,6 +132,13 @@ class TraRepository(private val context: Context) {
     val settings = SettingsStore(context)
     val ridingStore = RidingStore(context)
     val calendarBookingStore = CalendarBookingStore(context)
+    private val tripRecordDao = db.tripRecords()
+
+    /** 搭車紀錄（只存在手機上）。 */
+    val trips = TripRecords(tripRecordDao)
+    val tripRecorder = TripRecorder(context.applicationContext, this)
+
+    fun tripRecordsFlow(): Flow<List<TripRecordEntity>> = tripRecordDao.observeActive()
 
     /** 中華民國政府行政機關辦公日曆表（內建 2026–2027，支援 filesDir 每年更新覆蓋）。 */
     @Volatile var calendar: TaiwanCalendar = loadCalendar()
@@ -614,7 +623,13 @@ class TraRepository(private val context: Context) {
         // 行事曆事件被刪掉時自動清掉對應的隱藏紀錄
         val hidden = calendarBookingStore.hiddenTickets()
         if (hidden.isNotEmpty()) {
-            val present = descriptions.mapNotNull { TraBookingV1Parser.parse(it) }.map { HiddenTickets.key(it) }.toSet()
+            // 範圍要涵蓋自動記錄搭車往前找的天數，否則「不搭了」的票過兩天會被當成有搭
+            val recent = CalendarBookingScanner.scanPaidBookingDescriptions(
+                context,
+                now.toLocalDate(),
+                lookbackDays = CalendarBookingScanner.TRIP_RECORD_LOOKBACK_DAYS + 1,
+            )
+            val present = recent.mapNotNull { TraBookingV1Parser.parse(it) }.map { HiddenTickets.key(it) }.toSet()
             val kept = HiddenTickets.prune(hidden, present)
             if (kept.size != hidden.size) calendarBookingStore.retainHiddenTickets(kept)
         }
@@ -626,6 +641,7 @@ class TraRepository(private val context: Context) {
     suspend fun hidePaidTicket(booking: PaidCalendarBooking): String {
         val key = HiddenTickets.key(booking)
         calendarBookingStore.hideTicket(key)
+        trips.removeTicketRecords(booking.legs.map { it.departDateTime.toLocalDate().toString() to it.trainNo })
         return key
     }
 

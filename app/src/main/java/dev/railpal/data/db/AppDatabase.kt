@@ -18,8 +18,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         FavoriteStationEntity::class,
         FavoriteTrainEntity::class,
         RouteUsageEntity::class,
+        TripRecordEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -29,14 +30,16 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun favoriteStations(): FavoriteStationDao
     abstract fun favoriteTrains(): FavoriteTrainDao
     abstract fun routeUsage(): RouteUsageDao
+    abstract fun tripRecords(): TripRecordDao
 
     companion object {
         @Volatile private var instance: AppDatabase? = null
 
         fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "railpal.db")
-                .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
-                .fallbackToDestructiveMigration(true)
+                .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                // 只有很早期的 v1、v2 才清空重建；其他版本缺遷移時寧可報錯，也不能把搭車紀錄清掉
+                .fallbackToDestructiveMigrationFrom(true, 1, 2)
                 .build().also { instance = it }
         }
     }
@@ -105,5 +108,21 @@ val MIGRATION_5_6_SQL: List<String> = listOf(
 val MIGRATION_5_6 = object : Migration(5, 6) {
     override fun migrate(db: SupportSQLiteDatabase) {
         MIGRATION_5_6_SQL.forEach { db.execSQL(it) }
+    }
+}
+
+/** v6 → v7：新增搭車紀錄（trip_records）；其他資料表完全不動。 */
+val MIGRATION_6_7_SQL: List<String> = listOf(
+    "CREATE TABLE IF NOT EXISTS `trip_records` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `date` TEXT NOT NULL, " +
+        "`trainNo` TEXT NOT NULL, `typeName` TEXT NOT NULL, `originId` TEXT NOT NULL, `originName` TEXT NOT NULL, " +
+        "`destId` TEXT NOT NULL, `destName` TEXT NOT NULL, `departMin` INTEGER NOT NULL, `arriveMin` INTEGER NOT NULL, " +
+        "`delayMin` INTEGER, `seat` TEXT, `source` TEXT NOT NULL, `status` TEXT NOT NULL, `groupKey` TEXT, " +
+        "`createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `deletedAt` INTEGER)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS `index_trip_records_date_trainNo` ON `trip_records` (`date`, `trainNo`)",
+)
+
+val MIGRATION_6_7 = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        MIGRATION_6_7_SQL.forEach { db.execSQL(it) }
     }
 }

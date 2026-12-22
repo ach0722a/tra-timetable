@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.outlined.EventNote
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.DirectionsTransit
@@ -44,6 +45,8 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Train
 import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -146,6 +149,12 @@ fun HomeScreen(
                 actionIconContentColor = MaterialTheme.colorScheme.onPrimary,
             ),
             actions = {
+                IconButton(onClick = vm::openTrips) {
+                    val hasQuestion by vm.hasTripQuestion.collectAsState()
+                    BadgedBox(badge = { if (hasQuestion) Badge() }) {
+                        Icon(Icons.AutoMirrored.Outlined.EventNote, if (hasQuestion) "搭車紀錄，有一筆等你確認" else "搭車紀錄")
+                    }
+                }
                 IconButton(onClick = vm::openFavorites) { Icon(Icons.Filled.Favorite, "我的最愛") }
                 IconButton(onClick = vm::openSettings) { Icon(Icons.Outlined.Settings, "設定") }
             },

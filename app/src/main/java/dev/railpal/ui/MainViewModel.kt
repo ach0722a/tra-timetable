@@ -42,6 +42,7 @@ import dev.railpal.domain.PaidCalendarBooking
 import dev.railpal.domain.ResolvedCalendarTrip
 import dev.railpal.domain.RowLabels
 import dev.railpal.domain.RidingDetector
+import dev.railpal.domain.RidingEnd
 import dev.railpal.domain.RidingProgress
 import dev.railpal.domain.RidingSession
 import dev.railpal.domain.Station
@@ -68,7 +69,7 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
-enum class Screen { HOME, RESULTS, DETAIL, SETTINGS, BOARD, MAP, FAVORITES, CALENDAR_PICKER }
+enum class Screen { HOME, RESULTS, DETAIL, SETTINGS, BOARD, MAP, FAVORITES, CALENDAR_PICKER, TRIPS }
 enum class TimeMode(val label: String) { DEPART("出發時間"), ARRIVE("抵達時間") }
 enum class TypeFilter(val label: String) {
     ALL("全部車種"),
@@ -207,6 +208,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val routeUsage: StateFlow<List<RouteUsageEntity>> =
         repo.routeUsageFlow().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    /** 有沒有還沒回答「有搭完嗎」的搭車紀錄（首頁圖示顯示紅點）。 */
+    val hasTripQuestion: StateFlow<Boolean> = repo.tripRecordsFlow().map { list -> list.any { it.isPending } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
     val settings = repo.settings.settings.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
     val lastSync = repo.lastSync().stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
@@ -230,11 +235,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setForeground(v: Boolean) {
         foreground.value = v
+        repo.tripRecorder.foreground = v
         if (v) {
             _state.update { it.copy(todayDayType = repo.dayType()) }
             viewModelScope.launch {
                 val calEnabled = runCatching { repo.settings.current().calendarSyncEnabled }.getOrDefault(false)
                 RailPalApp.calendarObserver(getApplication()).syncRegistration(calEnabled)
+                runCatching { repo.tripRecorder.recover() }
                 refreshCalendarBookings()
                 RouteWidget.updateIfDayStateChanged(getApplication())
                 WidgetRefreshScheduler.scheduleNext(getApplication())
@@ -424,6 +431,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 calendarLastScan = if (scanned) scanTime else null,
             )
         }
+        runCatching { repo.tripRecorder.recordTickets() }
         val today = TraRepository.now().toLocalDate()
         val hasTodayBooking = paidList.any { it.date == today || it.legs.first().departDateTime.toLocalDate() == today } ||
             legacyList.any { it.isResolved && it.booking.rideDate == today }
@@ -790,6 +798,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    fun openTrips() = _state.update { it.copy(stack = it.stack.filter { s -> s != Screen.TRIPS } + Screen.TRIPS) }
+
+    fun setAutoRecordTrips(enabled: Boolean) = viewModelScope.launch { repo.settings.setAutoRecordTrips(enabled) }
+
     fun openFavorites() = _state.update { it.copy(stack = it.stack.filter { s -> s != Screen.FAVORITES } + Screen.FAVORITES) }
 
     /** 結果頁右上的愛心：加入或移出我的最愛。 */
@@ -989,7 +1001,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun stopRiding() {
         _showChangeAlighting.value = false
+        val ending = repo.ridingStore.ending()
         RidingForegroundService.stopRiding(getApplication())
+        repo.tripRecorder.settle(ending, RidingEnd.STOPPED)
         _state.update { it.copy(message = "已結束搭乘追蹤") }
     }
 

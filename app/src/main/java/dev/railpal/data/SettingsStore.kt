@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -40,6 +41,8 @@ data class AppSettings(
     val calendarSyncEnabled: Boolean = false,
     /** 使用者是否曾關閉或拒絕首頁的行事曆引導卡；為 true 時不再重複打擾。 */
     val calendarPromptDismissed: Boolean = false,
+    /** 是否自動記錄搭車（只存在手機上）。預設開啟。 */
+    val autoRecordTrips: Boolean = true,
 ) {
     val workdayDefaultRoute: RouteRef
         get() = RouteRef(workdayOriginId, workdayOriginName, workdayDestId, workdayDestName)
@@ -63,6 +66,9 @@ class SettingsStore(private val context: Context) {
     private val calendarSyncEnabledKey = booleanPreferencesKey("calendar_sync_enabled")
     private val calendarPromptDismissedKey = booleanPreferencesKey("calendar_prompt_dismissed")
 
+    private val autoRecordTripsKey = booleanPreferencesKey("auto_record_trips")
+    private val tripRecordSinceKey = longPreferencesKey("trip_record_since")
+
     val settings: Flow<AppSettings> = context.settingsStore.data.map {
         AppSettings(
             forceMock = it[forceMockKey] ?: false,
@@ -76,6 +82,7 @@ class SettingsStore(private val context: Context) {
             autoDetectRiding = it[autoDetectRidingKey] ?: false,
             calendarSyncEnabled = it[calendarSyncEnabledKey] ?: false,
             calendarPromptDismissed = it[calendarPromptDismissedKey] ?: false,
+            autoRecordTrips = it[autoRecordTripsKey] ?: true,
         )
     }
 
@@ -121,6 +128,21 @@ class SettingsStore(private val context: Context) {
     suspend fun setCalendarSyncEnabled(enabled: Boolean) = context.settingsStore.edit {
         it[calendarSyncEnabledKey] = enabled
         if (enabled) it[calendarPromptDismissedKey] = true
+    }
+
+    /** 重新打開時從現在開始記，關閉期間的車票不補。 */
+    suspend fun setAutoRecordTrips(enabled: Boolean) = context.settingsStore.edit {
+        it[autoRecordTripsKey] = enabled
+        if (enabled) it[tripRecordSinceKey] = System.currentTimeMillis()
+    }
+
+    /** 從什麼時候開始自動記錄；第一次呼叫時定為現在，更早的車票不補。 */
+    suspend fun tripRecordSince(): Long {
+        context.settingsStore.data.first()[tripRecordSinceKey]?.let { return it }
+        val now = System.currentTimeMillis()
+        return context.settingsStore.edit {
+            if (it[tripRecordSinceKey] == null) it[tripRecordSinceKey] = now
+        }[tripRecordSinceKey] ?: now
     }
 
     suspend fun markCalendarPromptDismissed() = context.settingsStore.edit {

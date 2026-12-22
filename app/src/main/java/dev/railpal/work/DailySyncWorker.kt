@@ -87,6 +87,9 @@ class MonthlyFareWorker(context: Context, params: WorkerParameters) : CoroutineW
 class WidgetRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val repo = RailPalApp.repo(applicationContext)
+        // 搭車紀錄：只讀手機上的行事曆與狀態，不呼叫 TDX
+        runCatching { repo.tripRecorder.recover() }
+        runCatching { repo.tripRecorder.recordTickets() }
         if (!repo.ridingStore.isRiding) {
             RouteWidget.updateAll(applicationContext)
         }

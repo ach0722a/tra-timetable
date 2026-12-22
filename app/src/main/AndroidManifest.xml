@@ -73,6 +73,17 @@
             android:exported="false"
             android:foregroundServiceType="dataSync|location" />
 
+        <!-- 只用來分享「搭車回顧圖」（cache/trip_recap 內的 PNG） -->
+        <provider
+            android:name=".ui.TripShareProvider"
+            android:authorities="${applicationId}.tripshare"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/trip_share_paths" />
+        </provider>
+
         <receiver
             android:name=".riding.RidingActionReceiver"
             android:exported="false" />

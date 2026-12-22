@@ -4,11 +4,13 @@ import dev.railpal.data.FavoriteStationStore
 import dev.railpal.data.FavoriteStore
 import dev.railpal.data.FavoriteTrainStore
 import dev.railpal.data.RouteUsageStore
+import dev.railpal.data.TripRecordStore
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -188,4 +190,31 @@ interface RouteUsageDao : RouteUsageStore {
 
     @Query("DELETE FROM route_usage")
     override suspend fun clearAll()
+}
+
+@Dao
+interface TripRecordDao : TripRecordStore {
+    @Query("SELECT * FROM trip_records WHERE deletedAt IS NULL ORDER BY date DESC, departMin DESC")
+    fun observeActive(): Flow<List<TripRecordEntity>>
+
+    @Query("SELECT * FROM trip_records WHERE date = :date AND trainNo = :trainNo")
+    override suspend fun find(date: String, trainNo: String): TripRecordEntity?
+
+    @Query("SELECT * FROM trip_records WHERE id = :id")
+    override suspend fun byId(id: Long): TripRecordEntity?
+
+    @Query("SELECT * FROM trip_records")
+    override suspend fun all(): List<TripRecordEntity>
+
+    @Insert
+    override suspend fun insert(r: TripRecordEntity): Long
+
+    @Update
+    override suspend fun update(r: TripRecordEntity)
+
+    @Query("DELETE FROM trip_records WHERE id = :id")
+    override suspend fun remove(id: Long)
+
+    @Query("DELETE FROM trip_records WHERE deletedAt IS NOT NULL AND deletedAt < :ms")
+    override suspend fun purgeDeletedBefore(ms: Long)
 }

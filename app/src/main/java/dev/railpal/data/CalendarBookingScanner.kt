@@ -24,6 +24,9 @@ object CalendarBookingScanner {
     const val PAID_BOOKING_LOOKAHEAD_DAYS = 14L
     const val LOOKAHEAD_DAYS = 60L
 
+    /** 自動記錄搭車時往前找的天數（App 幾天沒執行也補得到）。 */
+    const val TRIP_RECORD_LOOKBACK_DAYS = 7L
+
     fun hasCalendarPermission(context: Context): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) ==
             PackageManager.PERMISSION_GRANTED
@@ -35,9 +38,10 @@ object CalendarBookingScanner {
         context: Context,
         today: LocalDate = TraRepository.now().toLocalDate(),
         zone: ZoneId = TraRepository.zone,
+        lookbackDays: Long = LOOKBACK_DAYS,
     ): List<String> = withContext(Dispatchers.IO) {
         if (!hasCalendarPermission(context)) return@withContext emptyList()
-        val startMs = today.minusDays(LOOKBACK_DAYS).atStartOfDay(zone).toInstant().toEpochMilli()
+        val startMs = today.minusDays(lookbackDays).atStartOfDay(zone).toInstant().toEpochMilli()
         val endMs = today.plusDays(PAID_BOOKING_LOOKAHEAD_DAYS + 1).atStartOfDay(zone).toInstant().toEpochMilli() - 1L
 
         val uriBuilder = CalendarContract.Instances.CONTENT_URI.buildUpon()

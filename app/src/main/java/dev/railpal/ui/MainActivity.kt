@@ -60,6 +60,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.railpal.domain.LocationOriginResolver
 import dev.railpal.domain.LocationPermissionAction
 import dev.railpal.domain.TimeParser
@@ -133,6 +134,11 @@ class MainActivity : ComponentActivity() {
             vm.openChangeAlightingDialog()
             handled = true
         }
+        if (intent.getBooleanExtra(EXTRA_OPEN_TRIPS, false)) {
+            intent.removeExtra(EXTRA_OPEN_TRIPS)
+            vm.openTrips()
+            handled = true
+        }
         val bookingTrain = intent.getStringExtra(EXTRA_OPEN_BOOKING_TRAIN)
         if (!bookingTrain.isNullOrBlank()) {
             val bo = intent.getStringExtra(EXTRA_OPEN_BOOKING_ORIGIN)
@@ -161,6 +167,7 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_DEST = "dest"
         const val EXTRA_OPEN_RIDING_TRAIN = "open_riding_train"
         const val EXTRA_OPEN_CHANGE_ALIGHTING = "open_change_alighting"
+        const val EXTRA_OPEN_TRIPS = "open_trips"
         const val EXTRA_OPEN_BOOKING_TRAIN = "open_booking_train"
         const val EXTRA_OPEN_BOOKING_ORIGIN = "open_booking_origin"
         const val EXTRA_OPEN_BOOKING_DEST = "open_booking_dest"
@@ -188,7 +195,7 @@ fun rememberStartRidingLauncher(onReady: () -> Unit): () -> Unit {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun App(vm: MainViewModel, twoPane: Boolean) {
+fun App(vm: MainViewModel, twoPane: Boolean, trips: TripHistoryViewModel = viewModel()) {
     val state by vm.state.collectAsState()
     val history by vm.history.collectAsState()
     val showChangeAlighting by vm.showChangeAlighting.collectAsState()
@@ -199,6 +206,21 @@ fun App(vm: MainViewModel, twoPane: Boolean) {
         state.message?.let {
             snackbar.showSnackbar(it)
             vm.consumeMessage()
+        }
+    }
+    val tripMessage by trips.message.collectAsState()
+    val tripUndo by trips.undoDelete.collectAsState()
+    LaunchedEffect(tripMessage) {
+        tripMessage?.let {
+            snackbar.showSnackbar(it)
+            trips.message.value = null
+        }
+    }
+    LaunchedEffect(tripUndo) {
+        tripUndo?.let { id ->
+            val result = snackbar.showSnackbar("已刪除這筆搭車紀錄", actionLabel = "復原", duration = SnackbarDuration.Long)
+            if (result == SnackbarResult.ActionPerformed) trips.undo(id)
+            trips.undoDelete.value = null
         }
     }
     LaunchedEffect(state.undoHideKey) {
@@ -218,6 +240,7 @@ fun App(vm: MainViewModel, twoPane: Boolean) {
         Surface(Modifier.fillMaxSize().padding(pad).navigationBarsPadding(), color = MaterialTheme.colorScheme.background) {
             when {
                 state.screen == Screen.SETTINGS -> SettingsScreen(state, vm, Modifier.fillMaxSize())
+                state.screen == Screen.TRIPS -> TripHistoryScreen(vm, trips, Modifier.fillMaxSize())
                 state.screen == Screen.FAVORITES -> FavoritesScreen(vm, twoPane, Modifier.fillMaxSize())
                 state.screen == Screen.MAP -> MapScreen(state, vm, Modifier.fillMaxSize())
                 state.screen == Screen.CALENDAR_PICKER -> CalendarTrainPickerScreen(state, vm, Modifier.fillMaxSize())
@@ -243,6 +266,8 @@ fun App(vm: MainViewModel, twoPane: Boolean) {
             }
         }
     }
+
+    TripDialogs(vm, trips)
 
     if (showChangeAlighting) {
         val progress = ridingProgress

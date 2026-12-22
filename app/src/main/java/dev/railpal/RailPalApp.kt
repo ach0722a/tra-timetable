@@ -39,6 +39,8 @@ class RailPalApp : Application() {
         MonthlyFareWorker.schedule(this)
         WidgetRefreshWorker.schedule(this)
         WidgetMidnightWorker.scheduleNext(this)
+        // 記下「從什麼時候開始記錄搭車」；更早的車票不補
+        appScope.launch { runCatching { repository.settings.tripRecordSince() } }
         appScope.launch {
             repository.settings.settings
                 .map { it.calendarSyncEnabled }

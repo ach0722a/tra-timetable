@@ -16,6 +16,7 @@ import androidx.core.content.ContextCompat
 import dev.railpal.RailPalApp
 import dev.railpal.data.TraRepository
 import dev.railpal.domain.LocationSample
+import dev.railpal.domain.RidingEnd
 import dev.railpal.domain.RidingSession
 import dev.railpal.domain.RidingTracker
 import dev.railpal.ui.fetchCoarseLocation
@@ -53,7 +54,9 @@ class RidingForegroundService : Service() {
 
         when (intent?.action) {
             ACTION_STOP -> {
+                val ending = store.ending()
                 stopTracking()
+                repo.tripRecorder.settle(ending, RidingEnd.STOPPED)
                 return START_NOT_STICKY
             }
             ACTION_CHANGE_ALIGHTING -> {
@@ -89,6 +92,9 @@ class RidingForegroundService : Service() {
                         manual = manual,
                     )
                     inMemorySamples.clear()
+                    // 還在搭別班就換車：先把前一班收尾
+                    store.ending()?.takeIf { it.session.trainNo != trainNo }
+                        ?.let { repo.tripRecorder.settle(it, RidingEnd.STOPPED) }
                     store.setSession(session)
                     RidingNotifications.cancelConfirmation(applicationContext)
                     ensureForegroundStarted("${session.displayTypeName} ${session.trainNo} 次")
@@ -112,10 +118,14 @@ class RidingForegroundService : Service() {
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         // Android 15/16 foreground service timeout 保護：安全收尾不崩潰
+        val repo = RailPalApp.repo(applicationContext)
+        val ending = repo.ridingStore.ending()
         stopTracking()
+        repo.tripRecorder.settle(ending, RidingEnd.STOPPED)
     }
 
     override fun onDestroy() {
+        running = false
         pollJob?.cancel()
         inMemorySamples.clear()
         serviceScope.cancel()
@@ -151,6 +161,7 @@ class RidingForegroundService : Service() {
     }
 
     private fun startPollingLoop(immediate: Boolean) {
+        running = true
         pollJob?.cancel()
         pollJob = serviceScope.launch {
             // 搭乘中不需獨立快刷排程，由本服務同步本機刷新 Widget
@@ -171,6 +182,11 @@ class RidingForegroundService : Service() {
         val repo = RailPalApp.repo(applicationContext)
         val store = repo.ridingStore
         val session = store.session.value ?: return false
+        // App 被關掉後很久才接回來：不要把過期的搭乘當成今天這班繼續追
+        store.ending()?.takeIf { repo.tripRecorder.isOverdue(it) }?.let {
+            repo.tripRecorder.settle(it, RidingEnd.FOUND_LATER)
+            return false
+        }
 
         val today = TraRepository.now().toLocalDate()
         val trip = runCatching {
@@ -203,6 +219,13 @@ class RidingForegroundService : Service() {
             recentSamples = if (allowCoarse) inMemorySamples.toList() else emptyList(),
         )
 
+        // 搭車紀錄用：只採用搭乘期間拿到的即時資料，沒有就留空
+        val freshDelay = trainLive?.delayMinutes?.takeIf { (liveSnap?.fetchedAt ?: 0L) >= session.startedAtMs - LIVE_FRESH_MS }
+        store.noteTracking(freshDelay, inProgress = !progress.shouldAutoEnd)
+        if (progress.shouldAutoEnd) {
+            repo.tripRecorder.settle(store.ending(), repo.tripRecorder.endOf(progress.autoEndReason))
+        }
+
         if (progress.shouldAlertAlighting) {
             RidingNotifications.postAlightingAlert(applicationContext, progress)
             val marked = progress.session.copy(alightingAlertSent = true)
@@ -228,6 +251,7 @@ class RidingForegroundService : Service() {
     }
 
     private fun stopTracking() {
+        running = false
         pollJob?.cancel()
         pollJob = null
         inMemorySamples.clear()
@@ -245,6 +269,17 @@ class RidingForegroundService : Service() {
     }
 
     companion object {
+        private const val LIVE_FRESH_MS = 10 * 60_000L
+
+        /** 這個 App 行程裡，搭乘中服務是否正在追蹤。 */
+        @Volatile var running = false
+            private set
+
+        /** App 被關掉後重新打開：接回還沒結束的搭乘。 */
+        fun resume(context: Context) {
+            ContextCompat.startForegroundService(context, Intent(context, RidingForegroundService::class.java))
+        }
+
         const val ACTION_START = "dev.railpal.riding.ACTION_START"
         const val ACTION_CHANGE_ALIGHTING = "dev.railpal.riding.ACTION_CHANGE_ALIGHTING"
         const val ACTION_STOP = "dev.railpal.riding.ACTION_STOP"

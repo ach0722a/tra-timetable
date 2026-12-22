@@ -6,7 +6,11 @@ import androidx.room.PrimaryKey
 import dev.railpal.domain.Station
 import dev.railpal.domain.StopTime
 import dev.railpal.domain.Trip
+import dev.railpal.domain.TripSource
+import dev.railpal.domain.TripStatus
 import dev.railpal.domain.normalizeTrainTypeName
+import java.time.LocalDate
+import java.time.LocalDateTime
 
 @Entity(tableName = "stations", primaryKeys = ["sourceId", "id"])
 data class StationEntity(
@@ -139,3 +143,41 @@ data class RouteUsageEntity(
     val count: Int,
     val lastUsed: Long,
 )
+
+/**
+ * 搭車紀錄的一段（轉乘時多段組成一趟）。只存在手機上；不存訂票代碼、不存座標。v7 新增。
+ * [date] 是上車那天；時刻是從那天 00:00 起算的分鐘數，跨午夜抵達會超過 1440。
+ */
+@Entity(tableName = "trip_records", indices = [Index(value = ["date", "trainNo"], unique = true)])
+data class TripRecordEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val date: String,
+    val trainNo: String,
+    val typeName: String,
+    val originId: String,
+    val originName: String,
+    val destId: String,
+    val destName: String,
+    val departMin: Int,
+    val arriveMin: Int,
+    /** 最後一次拿到的即時誤點；沒有資料是 null，不是 0。 */
+    val delayMin: Int? = null,
+    val seat: String? = null,
+    /** [TripSource] 的名稱。 */
+    val source: String,
+    /** [TripStatus] 的名稱。 */
+    val status: String,
+    /** 同一張車票的各段共用的隨機識別碼（與訂票代碼無關）。 */
+    val groupKey: String? = null,
+    val createdAt: Long,
+    val updatedAt: Long,
+    /** 已刪除的時間（可復原）。 */
+    val deletedAt: Long? = null,
+) {
+    val sourceType: TripSource get() = TripSource.parse(source)
+    val isPending: Boolean get() = status == TripStatus.PENDING.name
+    val displayType: String get() = normalizeTrainTypeName(typeName)
+    val localDate: LocalDate get() = LocalDate.parse(date)
+    val departAt: LocalDateTime get() = localDate.atStartOfDay().plusMinutes(departMin.toLong())
+    val arriveAt: LocalDateTime get() = localDate.atStartOfDay().plusMinutes(arriveMin.toLong())
+}

@@ -7,6 +7,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+/** 結束搭乘當下的狀態。[lastDelay] 是搭乘期間最後一次拿到的誤點，沒拿到過是 null。 */
+data class RidingEnding(val session: RidingSession, val lastDelay: Int?, val tracked: Boolean)
+
 /**
  * 搭乘中模式狀態儲存（僅存車次、起訖站碼與時間戳，絕不存放任何定位經緯度座標）。
  * 提供即時 StateFlow 供 RidingForegroundService、MainViewModel 與桌面 Widget 排程共用。
@@ -25,7 +28,24 @@ class RidingStore(context: Context) {
 
     val isRiding: Boolean get() = _session.value != null
 
+    /** 這次 App 執行期間是否看過這趟車還在路上（App 被關掉就會歸零）。 */
+    @Volatile private var tracked = false
+
+    fun ending(): RidingEnding? = _session.value?.let {
+        RidingEnding(it, prefs.getInt(KEY_LAST_DELAY, -1).takeIf { d -> d >= 0 }, tracked)
+    }
+
+    /** 記下最後一次拿到的誤點（null 表示這次沒資料，保留上一次的）。 */
+    fun noteTracking(delay: Int?, inProgress: Boolean) {
+        if (inProgress) tracked = true
+        if (delay != null) prefs.edit().putInt(KEY_LAST_DELAY, delay).apply()
+    }
+
     fun setSession(session: RidingSession?) {
+        if (session?.startedAtMs != _session.value?.startedAtMs) {
+            tracked = false
+            prefs.edit().remove(KEY_LAST_DELAY).apply()
+        }
         _session.value = session
         if (session == null) {
             _progress.value = null
@@ -82,6 +102,7 @@ class RidingStore(context: Context) {
         private const val KEY_ALIGHTING_ID = "alighting_id"
         private const val KEY_STARTED_AT = "started_at"
         private const val KEY_ALERT_SENT = "alert_sent"
+        private const val KEY_LAST_DELAY = "last_delay"
         private const val KEY_MANUAL = "manual"
         private const val CONFIRM_SUPPRESS_MS = 30 * 60_000L
     }

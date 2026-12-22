@@ -3,6 +3,7 @@ package dev.railpal
 import dev.railpal.data.db.MIGRATION_3_4_SQL
 import dev.railpal.data.db.MIGRATION_4_5_SQL
 import dev.railpal.data.db.MIGRATION_5_6_SQL
+import dev.railpal.data.db.MIGRATION_6_7_SQL
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -140,5 +141,25 @@ class MigrationTest {
             ),
             query("SELECT trainNo, typeName FROM favorite_trains ORDER BY sortOrder"),
         )
+    }
+
+    @Test fun migration6To7AddsTripRecordsAndKeepsEverythingElse() {
+        history(1, "1210", "3370", pinned = true, lastUsed = 300)
+        MIGRATION_3_4_SQL.forEach { exec(it) }
+        MIGRATION_4_5_SQL.forEach { exec(it) }
+        exec("INSERT INTO favorite_trains (trainNo, typeName, originId, originName, destId, destName, sortOrder) VALUES ('2213','區間','1210','新竹','3370','花壇',0)")
+        MIGRATION_6_7_SQL.forEach { exec(it) }
+
+        assertEquals("1", query("SELECT COUNT(*) FROM history").single().single())
+        assertEquals("1", query("SELECT COUNT(*) FROM favorites").single().single())
+        assertEquals("1", query("SELECT COUNT(*) FROM favorite_trains").single().single())
+
+        val cols = "date, trainNo, typeName, originId, originName, destId, destName, departMin, arriveMin, source, status, createdAt, updatedAt"
+        val row = "INSERT INTO trip_records ($cols) VALUES ('2026-12-21','2213','區間','1210','新竹','3370','花壇',480,560,'RIDING','DONE',1,1)"
+        exec(row)
+        // 誤點沒資料是 NULL，不是 0
+        assertEquals(listOf(null), query("SELECT delayMin FROM trip_records").single())
+        // 同一天同一班車只能有一筆
+        assertEquals(true, runCatching { exec(row) }.isFailure)
     }
 }

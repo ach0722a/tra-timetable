@@ -36,8 +36,9 @@ android {
         applicationId = "dev.railpal"
         minSdk = 28
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.2.0"
+        // 每次出 APK 都要加：自動更新靠 versionCode 判斷新舊
+        versionCode = 2
+        versionName = "0.3.0"
 
         buildConfigField("String", "TDX_CLIENT_ID", secretField("TDX_CLIENT_ID"))
         buildConfigField("String", "TDX_CLIENT_SECRET", secretField("TDX_CLIENT_SECRET"))

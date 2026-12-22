@@ -272,6 +272,28 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modif
             }
             ElevatedCard {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("搭車紀錄", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("自動記錄搭車", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                if (settings.autoRecordTrips) "到站後、或已付款車票過了抵達時間，自動記一筆"
+                                else "目前關閉；仍可在紀錄頁手動新增",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                        }
+                        Switch(checked = settings.autoRecordTrips, onCheckedChange = { vm.setAutoRecordTrips(it) })
+                    }
+                    Text(
+                        "紀錄只存在這支手機上，不會上傳，也不存訂票代碼和定位。換手機或移除 App 前，請先到紀錄頁右上角選單「匯出備份」，再到新手機匯入。",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    OutlinedButton(onClick = vm::openTrips) { Text("看搭車紀錄") }
+                }
+            }
+            ElevatedCard {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("桌面 Widget 與放假自動切換", style = MaterialTheme.typography.titleMedium)
                     val today = TraRepository.now().toLocalDate()
                     val yearsText = vm.repo.calendar.years.sorted().joinToString("、").ifEmpty { "週末判斷" }
