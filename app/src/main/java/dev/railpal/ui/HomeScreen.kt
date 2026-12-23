@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.DirectionsTransit
 import androidx.compose.material.icons.filled.SwapHoriz
 import dev.railpal.data.CalendarBookingScanner
+import dev.railpal.domain.HiddenTickets
 import dev.railpal.domain.CalendarTripResolution
 import dev.railpal.domain.Leg
 import dev.railpal.domain.PaidCalendarBooking
@@ -72,6 +74,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.graphics.Color
@@ -161,7 +164,15 @@ fun HomeScreen(
                 IconButton(onClick = vm::openSettings) { Icon(Icons.Outlined.Settings, "設定") }
             },
         )
-        LazyColumn(contentPadding = PaddingValues(16.dp, 12.dp, 16.dp, 32.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val homeList = rememberLazyListState()
+        // 搭乘中卡片出現時捲回最上面，不會被車票卡擠到畫面外（審查 I14）
+        val riding = ridingProgress != null
+        LaunchedEffect(riding) { if (riding) homeList.scrollToItem(0) }
+        LazyColumn(
+            state = homeList,
+            contentPadding = PaddingValues(16.dp, 12.dp, 16.dp, 32.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             if (state.sourceReady && state.mock) item { MockBanner(true, Modifier.fillMaxWidth()) }
             ridingProgress?.let { rp ->
                 item(key = "active_riding") {
@@ -173,7 +184,8 @@ fun HomeScreen(
                     )
                 }
             }
-            items(state.paidCalendarBookings, key = { "paid_${it.bookingCode}" }) { paid ->
+            // 同一訂票代碼可能有不同乘車日（審查 I10），key 要含日期，否則畫面會閃退
+            items(state.paidCalendarBookings, key = { "paid_${HiddenTickets.key(it)}" }) { paid ->
                 PaidUpcomingBookingCard(
                     booking = paid,
                     state = state,
@@ -182,7 +194,7 @@ fun HomeScreen(
                     onHide = { vm.hidePaidTicket(paid) },
                 )
             }
-            items(state.calendarBookings, key = { "cal_${it.booking.bookingCode}" }) { calTrip ->
+            items(state.calendarBookings, key = { "cal_${it.booking.bookingCode}@${it.booking.rideDate}" }) { calTrip ->
                 if (calTrip.resolution == CalendarTripResolution.NEEDS_SELECTION) {
                     CalendarBookingPickCard(
                         trip = calTrip,
