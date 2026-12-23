@@ -14,8 +14,9 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import dev.railpal.R
 import dev.railpal.data.db.TripRecordEntity
+import dev.railpal.domain.CandidateTrip
+import dev.railpal.domain.TimeParser
 import dev.railpal.domain.RidingProgress
-import dev.railpal.domain.ScoredCandidate
 import dev.railpal.ui.MainActivity
 
 /**
@@ -171,22 +172,25 @@ object RidingNotifications {
         runCatching { NotificationManagerCompat.from(context).notify(NOTIF_ID_ALIGHTING_ALERT, notif) }
     }
 
-    fun postBoardingConfirmation(
+    /** 開車前後問「你在這班車上嗎？」：按「是」才開始搭乘中模式（審查 I8，不用位置）。 */
+    fun postBoardingQuestion(
         context: Context,
-        candidate: ScoredCandidate,
-        alightingStationName: String,
+        candidate: CandidateTrip,
+        alightingStationId: String,
+        originName: String,
+        alightingName: String,
     ) {
         if (!hasNotificationPermission(context)) return
         ensureChannels(context)
-        val trip = candidate.candidate.trip
+        val trip = candidate.trip
         val label = "${trip.displayTypeName} ${trip.trainNo} 次"
 
         val confirmIntent = RidingForegroundService.startIntent(
             context = context,
             trainNo = trip.trainNo,
             typeName = trip.displayTypeName,
-            originStationId = candidate.candidate.originStationId,
-            alightingStationId = candidate.alightingStationId,
+            originStationId = candidate.originStationId,
+            alightingStationId = alightingStationId,
             manual = true,
         )
         val confirmPi = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -216,18 +220,20 @@ object RidingNotifications {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val body = "偵測到列車正往 $alightingStationName 方向行駛，點一下開啟搭乘中進度與下車提醒。"
+        val dep = trip.stops.getOrNull(trip.indexOf(candidate.originStationId))?.departure
+        val body = (dep?.let { "${TimeParser.format(it)} " } ?: "") +
+            "$originName → $alightingName。按「是」開始顯示搭乘進度和下車提醒。"
         val notif = NotificationCompat.Builder(context, CHANNEL_ALERTS)
             .setSmallIcon(R.drawable.ic_notif_train)
-            .setContentTitle("你在 $label 嗎？")
+            .setContentTitle("你在 $label 上嗎？")
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(confirmPi)
-            .addAction(0, "是，我在這班車上", confirmPi)
-            .addAction(0, "略過", dismissPi)
+            .addAction(0, "是，我在車上", confirmPi)
+            .addAction(0, "不是", dismissPi)
             .build()
         runCatching { NotificationManagerCompat.from(context).notify(NOTIF_ID_CONFIRM_BOARDING, notif) }
     }

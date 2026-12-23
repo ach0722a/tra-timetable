@@ -63,9 +63,8 @@ class RailPalApp : Application() {
                 }
         }
         appScope.launch {
-            val enabled = runCatching {
-                repository.settings.current().autoDetectRiding || repository.calendarRidingCandidates().isNotEmpty()
-            }.getOrDefault(false)
+            // 開關關閉就完全不排程（審查 I7：不再因為有車票就在背景執行）
+            val enabled = runCatching { repository.settings.current().autoDetectRiding }.getOrDefault(false)
             AutoBoardingMonitorWorker.syncSchedule(this@RailPalApp, enabled)
         }
     }

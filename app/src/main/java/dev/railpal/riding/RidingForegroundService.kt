@@ -1,12 +1,10 @@
 package dev.railpal.riding
 
-import android.Manifest
 import android.app.Notification
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -15,11 +13,9 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import dev.railpal.RailPalApp
 import dev.railpal.data.TraRepository
-import dev.railpal.domain.LocationSample
 import dev.railpal.domain.RidingEnd
 import dev.railpal.domain.RidingSession
 import dev.railpal.domain.RidingTracker
-import dev.railpal.ui.fetchCoarseLocation
 import dev.railpal.widget.RouteWidget
 import dev.railpal.work.WidgetRefreshScheduler
 import kotlinx.coroutines.CoroutineScope
@@ -38,15 +34,13 @@ import kotlinx.coroutines.ensureActive
  * - 每 90 秒透過共用 `TraRepository.live()` 更新全線即時看板（與前景畫面共用快取，遵守每分鐘 5 次限流）。
  * - 取得最新即時資料後順帶以 `RouteWidget.updateAllLocalOnly` 同步更新桌面 Widget（0 額外 TDX API 呼叫）。
  * - 距離下車站剩 1 站或 ≤ 5 分鐘時觸發一次「準備下車」高優先權提醒。
- * - 到站、過站、持續偏離路線或逾時後自動結束並關閉服務，絕不留背景耗電。
+ * - 到站、過站或逾時後自動結束並關閉服務，絕不留背景耗電。不使用位置。
  * - Android 14/15/16 權限安全：優先使用 `FOREGROUND_SERVICE_TYPE_DATA_SYNC`，即使無定位權限（手動「我在這班車上」）也絕不崩潰！
  */
 class RidingForegroundService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var pollJob: Job? = null
 
-    /** 僅存於記憶體的最近粗略位置樣本，用於判斷是否已離開鐵道路線；絕不寫入 logcat 或檔案。 */
-    private val inMemorySamples = ArrayList<LocationSample>(6)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -93,7 +87,6 @@ class RidingForegroundService : Service() {
                         alightingAlertSent = false,
                         manual = manual,
                     )
-                    inMemorySamples.clear()
                     // 還在搭別班就換車：先把前一班收尾
                     store.ending()?.takeIf { it.session.trainNo != trainNo }
                         ?.let { repo.tripRecorder.settle(it, RidingEnd.STOPPED) }
@@ -129,7 +122,6 @@ class RidingForegroundService : Service() {
     override fun onDestroy() {
         running = false
         pollJob?.cancel()
-        inMemorySamples.clear()
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -207,18 +199,6 @@ class RidingForegroundService : Service() {
         val cur = store.session.value
         if (cur == null || cur.startedAtMs != session.startedAtMs || cur.trainNo != session.trainNo) return cur != null
 
-        // 僅在「已開自動偵測且有大約位置權限」時偶爾取一次粗略位置，只留記憶體判斷是否離線
-        val allowCoarse = runCatching { repo.settings.current().autoDetectRiding }.getOrDefault(false) &&
-            ContextCompat.checkSelfPermission(applicationContext, Manifest.permission.ACCESS_COARSE_LOCATION) ==
-            PackageManager.PERMISSION_GRANTED
-        if (allowCoarse) {
-            val coord = runCatching { fetchCoarseLocation(applicationContext, timeoutMs = 2_500L) }.getOrNull()
-            if (coord != null) {
-                inMemorySamples.add(LocationSample(coord.lat, coord.lon, System.currentTimeMillis()))
-                while (inMemorySamples.size > 5) inMemorySamples.removeAt(0)
-            }
-        }
-
         val nowMin = TraRepository.nowMinutes()
         val trainLive = liveSnap?.usableTrains()?.get(trip.trainNo)
         val progress = RidingTracker.evaluate(
@@ -227,7 +207,6 @@ class RidingForegroundService : Service() {
             stationsById = stationsById,
             live = trainLive,
             nowMin = nowMin,
-            recentSamples = if (allowCoarse) inMemorySamples.toList() else emptyList(),
             knownDelay = store.ending()?.lastDelay,
         )
         currentCoroutineContext().ensureActive()
@@ -284,7 +263,6 @@ class RidingForegroundService : Service() {
         running = false
         pollJob?.cancel()
         pollJob = null
-        inMemorySamples.clear()
         val appCtx = applicationContext
         val store = RailPalApp.repo(appCtx).ridingStore
         store.setSession(null)

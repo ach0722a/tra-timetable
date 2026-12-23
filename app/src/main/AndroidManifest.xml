@@ -2,10 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- 冷啟動預設出發站、選站畫面「找最近的車站」與選配自動偵測上車：僅要求大約位置，座標只在本機記憶體計算、不上傳也不記 log -->
+    <!-- 冷啟動預設出發站、選站畫面「找最近的車站」：僅在前景要求大約位置（不要求背景位置），座標只在本機記憶體計算、不上傳也不記 log -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <!-- 選配：僅當使用者在設定頁主動開啟「自動偵測上車」並同意說明後才會請求；拒絕仍保留手動「我在這班車上」 -->
-    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <!-- 選配只讀：僅在主人主動開啟「顯示行事曆訂票」後才請求，於本機記憶體解析 TRA_BOOKING_V1 與台鐵付款提醒事件，絕不上傳、不存非訂票行程、不記 log -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <!-- Android 13+ 搭乘中常駐進度通知與到站提醒 -->
@@ -13,7 +11,6 @@
     <!-- 搭乘中常駐通知前景服務（主要使用 dataSync，無定位權限也能安全啟動） -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
 
     <!-- Android 11+ 套件可見性：偵測官方台鐵e訂通是否已安裝 -->
     <queries>
@@ -71,7 +68,7 @@
         <service
             android:name=".riding.RidingForegroundService"
             android:exported="false"
-            android:foregroundServiceType="dataSync|location" />
+            android:foregroundServiceType="dataSync" />
 
         <!-- 只用來分享「搭車回顧圖」（cache/trip_recap 內的 PNG） -->
         <provider

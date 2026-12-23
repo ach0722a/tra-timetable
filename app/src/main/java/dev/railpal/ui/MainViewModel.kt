@@ -478,11 +478,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         runCatching { repo.tripRecorder.recordTickets() }
-        val today = TraRepository.now().toLocalDate()
-        val hasTodayBooking = paidList.any { it.date == today || it.legs.first().departDateTime.toLocalDate() == today } ||
-            legacyList.any { it.isResolved && it.booking.rideDate == today }
+        // 開關關閉就完全不排程、不取用位置（審查 I7）
         val autoDetect = runCatching { repo.settings.current().autoDetectRiding }.getOrDefault(false)
-        AutoBoardingMonitorWorker.syncSchedule(getApplication(), autoDetect || hasTodayBooking)
+        AutoBoardingMonitorWorker.syncSchedule(getApplication(), autoDetect)
     }
 
     fun rescanCalendarBookings(showToast: Boolean = false) = viewModelScope.launch {
@@ -1116,14 +1114,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setAutoDetectRiding(enabled: Boolean) = viewModelScope.launch {
         repo.settings.setAutoDetectRiding(enabled)
-        val hasTodayBooking = _state.value.calendarBookings.any {
-            it.isResolved && it.booking.rideDate == TraRepository.now().toLocalDate()
-        }
-        AutoBoardingMonitorWorker.syncSchedule(getApplication(), enabled || hasTodayBooking)
+        AutoBoardingMonitorWorker.syncSchedule(getApplication(), enabled)
         _state.update {
             it.copy(
-                message = if (enabled) "已開啟自動偵測上車（僅在車站附近開車前後 15 分鐘短暫啟用）"
-                else "已關閉自動偵測上車，仍可手動點「我在這班車上」",
+                message = if (enabled) "已開啟：車票和最愛車次開車前後會用通知問你在不在車上"
+                else "已關閉，仍可手動點「我在這班車上」",
             )
         }
     }
