@@ -203,7 +203,8 @@ class TripHistoryTest {
         assertEquals("花壇", legs[1].destName)
         assertTrue(legs.all { it.delayMin == null && it.sourceType == TripSource.TICKET })
         assertFalse(legs.toString().contains("0000001"))
-        assertEquals(1, TripStats.group(legs).size)
+        assertTrue(legs.all { it.isPending })
+        assertEquals(1, TripStats.group(legs.map { it.copy(status = TripStatus.DONE.name) }).size)
     }
 
     // ---- 統計 ----

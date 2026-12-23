@@ -15,7 +15,7 @@ enum class TripSource(val label: String) {
     }
 }
 
-/** DONE = 有搭完；PENDING = 沒到站就結束，等主人回答「有搭完嗎」，不列入統計。 */
+/** DONE = 有搭完；PENDING = 沒到站就結束、或只有車票，等主人回答，不列入統計。 */
 enum class TripStatus {
     DONE, PENDING;
 
@@ -138,6 +138,14 @@ object TripRules {
         )
     }
 
+    /**
+     * 車票上這段的時間，已經有另一班車的搭乘中或手動紀錄（改搭別班）：不要再依車票記一筆（審查 I3）。
+     */
+    fun overlapsOtherTrain(records: List<TripRecordEntity>, leg: TripRecordEntity): Boolean = records.any { r ->
+        r.deletedAt == null && r.sourceType != TripSource.TICKET && r.trainNo != leg.trainNo &&
+            r.departAt.isBefore(leg.arriveAt) && leg.departAt.isBefore(r.arriveAt)
+    }
+
     /** 匯入：同一天同一班車已經有了就不重複；手機上只有待確認或依車票的資料時，改用比較確定的那筆。 */
     fun mergeImport(existing: TripRecordEntity?, incoming: TripRecordEntity): TripRecordEntity? = when {
         existing == null -> incoming.copy(id = 0)
@@ -174,7 +182,8 @@ object TripRules {
                 arriveMin = ChronoUnit.MINUTES.between(midnight, leg.arriveDateTime).toInt(),
                 seat = leg.seat,
                 source = TripSource.TICKET.name,
-                status = TripStatus.DONE.name,
+                // 只有車票、沒有搭乘證據：先列「待確認」，主人按「有搭」才算進統計（審查 I3）
+                status = TripStatus.PENDING.name,
                 groupKey = groupKey,
                 createdAt = nowMs,
                 updatedAt = nowMs,

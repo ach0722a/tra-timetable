@@ -124,7 +124,10 @@ class TripRecorder(private val context: Context, private val repo: TraRepository
         }
     }
 
-    /** 過了抵達時間、沒按「不搭了」的已付款車票。往前找 7 天，但不補開始記錄之前的。 */
+    /**
+     * 過了抵達時間、沒按「不搭了」的已付款車票：列成「待確認」，主人回答「有搭／沒搭」後才算（審查 I3）。
+     * 往前找 7 天，但不補開始記錄之前的；同時段已經有別班車的紀錄（改搭別班）就不記。
+     */
     suspend fun recordTickets() {
         val st = repo.settings.current()
         repo.trips.purge()
@@ -144,10 +147,13 @@ class TripRecorder(private val context: Context, private val repo: TraRepository
         if (bookings.isEmpty()) return
         val stations = runCatching { repo.stations() }.getOrDefault(emptyList())
         val ridingNo = repo.ridingStore.session.value?.let { TripRules.normalizeTrainNo(it.trainNo) }
+        val existing = repo.trips.active()
         for (b in bookings) {
             // 車還在路上（誤點）：等搭乘中自己結束
             if (b.legs.any { TripRules.normalizeTrainNo(it.trainNo) == ridingNo }) continue
-            repo.trips.recordTicket(TripRules.fromTicket(b, stations, UUID.randomUUID().toString(), System.currentTimeMillis()))
+            val legs = TripRules.fromTicket(b, stations, UUID.randomUUID().toString(), System.currentTimeMillis())
+                .filterNot { TripRules.overlapsOtherTrain(existing, it) }
+            if (legs.isNotEmpty()) repo.trips.recordTicket(legs)
         }
     }
 }

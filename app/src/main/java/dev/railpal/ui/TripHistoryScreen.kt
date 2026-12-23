@@ -254,23 +254,32 @@ private fun LegRow(r: TripRecordEntity, showStations: Boolean, onClick: () -> Un
 private fun PendingCard(r: TripRecordEntity, trips: TripHistoryViewModel) {
     ElevatedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("有搭完嗎？", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(pendingTitle(r), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Text(pendingText(r), style = MaterialTheme.typography.bodyMedium)
             PendingActions(r, trips)
         }
     }
 }
 
+private fun pendingTitle(r: TripRecordEntity): String =
+    if (r.sourceType == TripSource.TICKET) "有搭這班嗎？" else "有搭完嗎？"
+
 private fun pendingText(r: TripRecordEntity): String =
     "${shortDate(r.localDate, TraRepository.now().toLocalDate())} ${r.displayType} ${r.trainNo} 次，" +
-        "${r.originName} → ${r.destName}。還沒看到到站就結束了，回答後才會列入紀錄。"
+        "${r.originName} → ${r.destName}。" +
+        if (r.sourceType == TripSource.TICKET) "這是依車票記下的，回答「有搭」才會算進紀錄。"
+        else "還沒看到到站就結束了，回答後才會列入紀錄。"
 
 @Composable
 private fun PendingActions(r: TripRecordEntity, trips: TripHistoryViewModel) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         TextButton(onClick = { trips.delete(r) }) { Text("沒搭") }
-        TextButton(onClick = { trips.edit(r) }) { Text("提早下車") }
-        TextButton(onClick = { trips.confirmDone(r) }) { Text("有搭完") }
+        if (r.sourceType == TripSource.TICKET) {
+            TextButton(onClick = { trips.confirmDone(r) }) { Text("有搭") }
+        } else {
+            TextButton(onClick = { trips.edit(r) }) { Text("提早下車") }
+            TextButton(onClick = { trips.confirmDone(r) }) { Text("有搭完") }
+        }
     }
 }
 
@@ -282,7 +291,7 @@ fun TripDialogs(vm: MainViewModel, trips: TripHistoryViewModel) {
     ask?.let { r ->
         AlertDialog(
             onDismissRequest = trips::dismissAsk,
-            title = { Text("有搭完嗎？") },
+            title = { Text(pendingTitle(r)) },
             text = { Text(pendingText(r)) },
             confirmButton = { PendingActions(r, trips) },
         )
