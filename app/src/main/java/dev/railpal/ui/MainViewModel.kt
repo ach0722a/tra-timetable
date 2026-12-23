@@ -39,6 +39,7 @@ import dev.railpal.domain.Journey
 import dev.railpal.domain.Leg
 import dev.railpal.domain.LocationOriginResolver
 import dev.railpal.domain.PaidCalendarBooking
+import dev.railpal.domain.QueryDate
 import dev.railpal.domain.ResolvedCalendarTrip
 import dev.railpal.domain.RowLabels
 import dev.railpal.domain.RidingDetector
@@ -108,8 +109,12 @@ data class UiState(
     val origin: Station? = null,
     val dest: Station? = null,
     val date: LocalDate = TraRepository.now().toLocalDate(),
+    /** 使用者指定的日期；null = 「今天」（跟著日子走，過了午夜自動換成新的一天）。 */
+    val pinnedDate: LocalDate? = null,
     /** null = 現在 */
     val timeMinutes: Int? = null,
+    /** 每分鐘 +1，讓顯示「現在」的畫面重畫（審查 S3）。 */
+    val minuteTick: Long = 0,
     val timeMode: TimeMode = TimeMode.DEPART,
     val typeFilter: TypeFilter = TypeFilter.ALL,
     val transferMode: TransferMode = TransferMode.DIRECT,
@@ -233,12 +238,34 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private var initialSetupJob: Job? = null
 
+    /** 「今天」換日、指定日期已過就改回今天；回傳日期有沒有變。 */
+    private fun rollDate(): Boolean {
+        val today = TraRepository.now().toLocalDate()
+        var changed = false
+        _state.update { st ->
+            val q = QueryDate(st.date, st.pinnedDate, st.timeMinutes).roll(today)
+            changed = q.date != st.date
+            st.copy(
+                date = q.date,
+                pinnedDate = q.pinned,
+                timeMinutes = q.timeMinutes,
+                todayDayType = if (changed) repo.dayType() else st.todayDayType,
+                minuteTick = st.minuteTick + 1,
+            )
+        }
+        return changed
+    }
+
     fun setForeground(v: Boolean) {
         foreground.value = v
         repo.tripRecorder.foreground = v
         if (v) {
+            rollDate()
             _state.update { it.copy(todayDayType = repo.dayType()) }
             viewModelScope.launch {
+                // 放著幾小時再打開：「下一班」用現在的時間重算（只讀手機上的資料）
+                refreshPinned()
+                refreshFavoriteTrains()
                 val calEnabled = runCatching { repo.settings.current().calendarSyncEnabled }.getOrDefault(false)
                 RailPalApp.calendarObserver(getApplication()).syncRegistration(calEnabled)
                 runCatching { repo.tripRecorder.recover() }
@@ -280,6 +307,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // 當日時刻表抓到（或下載狀態改變）時，用新的本機資料重新整理畫面
         viewModelScope.launch {
             combine(repo.dataVersion, repo.dailyStates) { v, s -> v to s }.drop(1).collect { refreshFromLocal() }
+        }
+        // 前景時每分鐘重算首頁（換日、已開走的車不再寫「下一班」）；只讀手機上的資料，0 次 TDX 呼叫
+        viewModelScope.launch {
+            foreground.collectLatest { fg ->
+                if (!fg) return@collectLatest
+                while (true) {
+                    val n = TraRepository.now()
+                    delay(((60 - n.second) * 1000L).coerceIn(1_000L, 60_000L))
+                    val dayChanged = rollDate()
+                    refreshPinned()
+                    if (dayChanged) {
+                        refreshFavoriteTrains()
+                        refreshCalendarBookings()
+                    }
+                }
+            }
         }
         // 即時動態：只有前景、而且畫面需要時才每 90 秒更新一次
         viewModelScope.launch {
@@ -679,9 +722,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (userEditedStations) s else s.copy(origin = resolved.origin, dest = resolved.dest)
         }
     }
-    fun setDate(d: LocalDate) = _state.update { it.copy(date = d) }
+    fun setDate(d: LocalDate) = _state.update {
+        val q = QueryDate(it.date, it.pinnedDate, it.timeMinutes).pick(d, TraRepository.now().toLocalDate())
+        it.copy(date = q.date, pinnedDate = q.pinned)
+    }
     fun setTime(m: Int?) = _state.update { it.copy(timeMinutes = m) }
-    fun setNow() = _state.update { it.copy(timeMinutes = null, date = TraRepository.now().toLocalDate()) }
+    fun setNow() = _state.update { it.copy(timeMinutes = null, date = TraRepository.now().toLocalDate(), pinnedDate = null) }
     fun toggleTimeMode() = _state.update { it.copy(timeMode = TimeMode.entries[(it.timeMode.ordinal + 1) % TimeMode.entries.size]) }
     fun cycleType() = _state.update { it.copy(typeFilter = TypeFilter.entries[(it.typeFilter.ordinal + 1) % TypeFilter.entries.size]) }
     fun setType(t: TypeFilter) = _state.update { it.copy(typeFilter = t) }
@@ -694,11 +740,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val stations = _state.value.stations.ifEmpty { runCatching { repo.stations() }.getOrDefault(emptyList()) }
         val o = stations.firstOrNull { it.id == originId } ?: return@launch
         val d = stations.firstOrNull { it.id == destId } ?: return@launch
-        _state.update { it.copy(stations = stations, origin = o, dest = d, timeMinutes = null, date = TraRepository.now().toLocalDate()) }
+        _state.update { it.copy(stations = stations, origin = o, dest = d, timeMinutes = null, date = TraRepository.now().toLocalDate(), pinnedDate = null) }
         search()
     }
 
     fun search() {
+        rollDate()
         val s = _state.value
         val o = s.origin ?: return
         val d = s.dest ?: return
