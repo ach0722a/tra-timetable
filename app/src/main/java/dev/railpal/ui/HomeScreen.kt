@@ -127,6 +127,7 @@ fun HomeScreen(
     val settings by vm.settings.collectAsState()
     var pendingBoardLeg by remember { mutableStateOf<Leg?>(null) }
     var actionFavoriteTrain by remember { mutableStateOf<FavoriteTrainStatus?>(null) }
+    var confirmClearHistory by remember { mutableStateOf(false) }
     val requestBoardPermission = rememberStartRidingLauncher {
         pendingBoardLeg?.let { vm.startRiding(it, manual = true) }
         pendingBoardLeg = null
@@ -331,7 +332,7 @@ fun HomeScreen(
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     SectionTitle("搜尋歷史（${recent.size}）", Icons.Outlined.History, Modifier.weight(1f))
-                    if (recent.isNotEmpty()) TextButton(onClick = vm::clearHistory) { Text("全部清除") }
+                    if (recent.isNotEmpty()) TextButton(onClick = { confirmClearHistory = true }) { Text("全部清除") }
                 }
             }
             if (recent.isEmpty()) {
@@ -393,6 +394,15 @@ fun HomeScreen(
             text = { TimePicker(tp) },
             confirmButton = { TextButton(onClick = { vm.setTime(tp.hour * 60 + tp.minute); showTime = false }) { Text("確定") } },
             dismissButton = { TextButton(onClick = { showTime = false }) { Text("取消") } },
+        )
+    }
+    if (confirmClearHistory) {
+        AlertDialog(
+            onDismissRequest = { confirmClearHistory = false },
+            title = { Text("清除搜尋歷史？") },
+            text = { Text("${history.size} 筆搜尋歷史會全部刪除，無法復原。最愛路線不受影響。") },
+            confirmButton = { TextButton(onClick = { vm.clearHistory(); confirmClearHistory = false }) { Text("清除") } },
+            dismissButton = { TextButton(onClick = { confirmClearHistory = false }) { Text("取消") } },
         )
     }
     if (showTrainLookup) {
