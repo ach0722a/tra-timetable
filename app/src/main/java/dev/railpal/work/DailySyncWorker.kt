@@ -112,7 +112,7 @@ class WidgetRefreshWorker(context: Context, params: WorkerParameters) : Coroutin
 class WidgetMidnightWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         RouteWidget.updateAllLocalOnly(applicationContext)
-        scheduleNext(applicationContext)
+        scheduleNext(applicationContext, policy = ExistingWorkPolicy.REPLACE)
         return Result.success()
     }
 
@@ -125,12 +125,22 @@ class WidgetMidnightWorker(context: Context, params: WorkerParameters) : Corouti
             return Duration.between(now, next).toMillis().coerceAtLeast(1_000L)
         }
 
-        fun scheduleNext(context: Context, now: ZonedDateTime = TraRepository.now()) {
+        /**
+         * 排下一次午夜更新。
+         * - App 啟動時用 [ExistingWorkPolicy.KEEP]：系統可能正是為了午夜這次才把 App 叫起來，
+         *   用「取代」會把正要執行的那次取消，小工具就停在昨天（審查 I13）。
+         * - 這次做完後才用「取代」排隔天。
+         */
+        fun scheduleNext(
+            context: Context,
+            now: ZonedDateTime = TraRepository.now(),
+            policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP,
+        ) {
             val delayMs = millisUntilNextMidnight(now)
             val req = OneTimeWorkRequestBuilder<WidgetMidnightWorker>()
                 .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
                 .build()
-            WorkManager.getInstance(context).enqueueUniqueWork(NAME, ExistingWorkPolicy.REPLACE, req)
+            WorkManager.getInstance(context).enqueueUniqueWork(NAME, policy, req)
         }
     }
 }

@@ -1540,7 +1540,7 @@ class DateChangeReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 RouteWidget.updateAllLocalOnly(context.applicationContext)
-                WidgetMidnightWorker.scheduleNext(context.applicationContext)
+                WidgetMidnightWorker.scheduleNext(context.applicationContext, policy = androidx.work.ExistingWorkPolicy.REPLACE)
             } finally {
                 pending.finish()
             }
