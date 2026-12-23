@@ -19,7 +19,8 @@ class JourneyPlanner(
         private const val INF = Int.MAX_VALUE
     }
 
-    fun transferTime(stationId: String): Int = transferOverrides[stationId] ?: minTransfer
+    /** 大站有最低轉乘時間；使用者設得更長時以使用者為準（取較大值）。 */
+    fun transferTime(stationId: String): Int = maxOf(transferOverrides[stationId] ?: 0, minTransfer)
 
     /** 所有在 [after] 之後從 origin 出發、會停靠 dest 的直達車，依出發時間排序。 */
     fun direct(origin: String, dest: String, after: Int = 0): List<Journey> =

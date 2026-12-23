@@ -428,7 +428,7 @@ class TraRepository(private val context: Context) {
     }
 
     suspend fun minTransfer(stationId: String): Int =
-        transferOverrides[stationId] ?: settings.current().minTransfer
+        maxOf(transferOverrides[stationId] ?: 0, settings.current().minTransfer)
 
     val fares = FareFetcher(
         readCache = { src, o, d ->

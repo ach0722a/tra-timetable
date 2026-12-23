@@ -96,7 +96,7 @@ fun DetailScreen(
     }.mapNotNull { l -> allLive[l.trip.trainNo]?.let { l.trip.trainNo to it } }.toMap()
     val liveAge = state.live?.ageNote()
     val nowMin = if (isToday) now.hour * 60 + now.minute else null
-    val slack = DelayMerger.transferSlack(j, live) { TraRepository.transferOverrides[it] ?: vm.settings.value.minTransfer }
+    val slack = DelayMerger.transferSlack(j, live) { maxOf(TraRepository.transferOverrides[it] ?: 0, vm.settings.value.minTransfer) }
     val favTrains by vm.favoriteTrains.collectAsState()
     val ridingSession by vm.ridingSession.collectAsState()
     val ridingProgress by vm.ridingProgress.collectAsState()

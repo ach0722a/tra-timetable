@@ -52,6 +52,15 @@ class JourneyPlannerTest {
         assertEquals(15, j.waits.single())
     }
 
+    @Test fun userSettingLongerThanStationMinimumWins() {
+        // 小問題 6：大站最低 10 分，使用者設 15 分 → 要用 15 分，不能反而更趕。
+        val p = JourneyPlanner(listOf(express), minTransfer = 15, transferOverrides = mapOf("C" to 10))
+        assertEquals(15, p.transferTime("C"))
+        assertEquals(15, p.transferTime("B"))
+        val q = JourneyPlanner(listOf(express), minTransfer = 5, transferOverrides = mapOf("C" to 10))
+        assertEquals(10, q.transferTime("C"))
+    }
+
     @Test fun twoTransfers() {
         val p = JourneyPlanner(listOf(local1, express, branch1, branch2, branch3, spur))
         val j = p.plan("A", "Y", 470).first()

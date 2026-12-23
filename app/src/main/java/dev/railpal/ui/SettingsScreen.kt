@@ -422,7 +422,7 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modif
             ElevatedCard {
                 Column(Modifier.padding(16.dp)) {
                     Text("最短轉乘時間：${settings.minTransfer} 分", style = MaterialTheme.typography.titleMedium)
-                    Text("臺北、臺中、高雄等大站固定至少 7 分。", style = MaterialTheme.typography.bodySmall)
+                    Text("大站會再多留時間（臺北、臺中、高雄 7 分，新竹、彰化 6 分）；這裡設得更長時以這裡為準。", style = MaterialTheme.typography.bodySmall)
                     Slider(
                         value = settings.minTransfer.toFloat(),
                         onValueChange = { vm.setMinTransfer(it.toInt()) },
