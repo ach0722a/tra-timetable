@@ -1,6 +1,8 @@
 package dev.railpal.data
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
@@ -36,7 +38,8 @@ class RequestQueue(
     private val maxCalls: Int = 5,
     private val window: Long = 60_000,
     private val backoff: List<Long> = listOf(15_000, 30_000, 60_000, 120_000),
-    private val clock: () -> Long = System::currentTimeMillis,
+    /** 計時用單調時鐘（手機調時間不會讓佇列卡住或連發，審查小問題 11）。 */
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     private class Entry(val key: String, var priority: Priority, val seq: Long) {
         val result = CompletableDeferred<Any?>()
@@ -137,7 +140,8 @@ class RequestQueue(
         while (stamps.isNotEmpty() && now - stamps.first() >= window) stamps.removeFirst()
     }
 
-    private suspend fun finish(entry: Entry) {
+    /** 收尾不可取消：請求被取消時也一定要把位置讓出來，否則同一個請求會一直占著（審查小問題 11）。 */
+    private suspend fun finish(entry: Entry) = withContext(NonCancellable) {
         lock.withLock {
             entry.running = false
             if (entries[entry.key] === entry) entries.remove(entry.key)

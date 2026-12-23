@@ -13,7 +13,10 @@ import dev.railpal.domain.Trip
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import okhttp3.FormBody
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
@@ -180,16 +183,37 @@ class TdxDataSource(
         },
     )
 
-    private suspend fun execute(req: Request): String = withContext(Dispatchers.IO) {
-        try {
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) throw TdxHttpException(resp.code, "HTTP ${resp.code}")
-                resp.body?.string() ?: throw DataSourceException("TDX 回應為空")
+    /**
+     * 可取消的網路請求（審查 I12）：呼叫端放棄等待（例如即時資料最多等 25 秒）時，連線立刻中斷，
+     * 不會卡到 OkHttp 的讀取逾時（正式設定 60 秒）才結束，也不會擋住後面排隊的請求。
+     */
+    private suspend fun execute(req: Request): String = suspendCancellableCoroutine { cont ->
+        val call = client.newCall(req)
+        cont.invokeOnCancellation { runCatching { call.cancel() } }
+        call.enqueue(object : okhttp3.Callback {
+            override fun onFailure(call: okhttp3.Call, e: IOException) {
+                // 不把原始例外訊息（可能含 URL）往外丟
+                if (cont.isActive) cont.resumeWithException(DataSourceException("網路連線失敗，已改用本機快取（若有）"))
             }
-        } catch (e: IOException) {
-            // 不把原始例外訊息（可能含 URL）往外丟
-            throw DataSourceException("網路連線失敗，已改用本機快取（若有）")
-        }
+
+            override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                val result = runCatching {
+                    response.use { resp ->
+                        if (!resp.isSuccessful) throw TdxHttpException(resp.code, "HTTP ${resp.code}")
+                        resp.body?.string() ?: throw DataSourceException("TDX 回應為空")
+                    }
+                }
+                if (!cont.isActive) return
+                result.fold(
+                    onSuccess = { cont.resume(it) },
+                    onFailure = { e ->
+                        cont.resumeWithException(
+                            if (e is DataSourceException) e else DataSourceException("網路連線失敗，已改用本機快取（若有）"),
+                        )
+                    },
+                )
+            }
+        })
     }
 
     companion object {
