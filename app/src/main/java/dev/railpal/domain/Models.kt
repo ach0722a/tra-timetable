@@ -87,6 +87,11 @@ data class Trip(
     val direction: Int,
     val stops: List<StopTime>,
     val note: String = "",
+    /**
+     * 這班車是哪一天發車的（相對於查詢日）：0 = 當天；-1 = 前一天發車、跨過午夜還在跑（時刻已減 1440）。
+     * 只在記憶體中使用，不存資料庫。即時誤點要用「發車那天」判斷（審查 I1）。
+     */
+    val dayOffset: Int = 0,
 ) {
     val trainClass: TrainClass get() = TrainClass.from(typeName)
     val displayTypeName: String get() = normalizeTrainTypeName(typeName)
@@ -134,5 +139,30 @@ data class Journey(val legs: List<Leg>) {
     val transferStationIds: List<String> get() = legs.dropLast(1).map { it.to.stationId }
 
     /** 用於去重的識別字串。 */
-    val key: String get() = legs.joinToString("|") { "${it.trip.trainNo}:${it.from.stationId}-${it.to.stationId}" }
+    val key: String get() = legs.joinToString("|") {
+        val day = if (it.trip.dayOffset != 0) "@${it.trip.dayOffset}" else ""
+        "${it.trip.trainNo}$day:${it.from.stationId}-${it.to.stationId}"
+    }
+}
+
+/** 查詢某一天時，把跨午夜的車次放在正確的日子（審查 S2）。 */
+object ServiceDay {
+    const val DAY = 1440
+
+    /** 前一天發車、過了午夜還在跑的車次：時刻減 1440，標記為前一天發車。 */
+    fun carriedFromPreviousDay(previousDay: List<Trip>): List<Trip> =
+        previousDay.filter { it.stops.last().arrival > DAY }
+            .map { t ->
+                t.copy(
+                    stops = t.stops.map { StopTime(it.stationId, it.arrival - DAY, it.departure - DAY) },
+                    dayOffset = t.dayOffset - 1,
+                )
+            }
+
+    /**
+     * 只留在查詢當天 00:00–23:59 上車的方案。當天車次過了午夜才上車的那段屬於隔天，
+     * 會在隔天的查詢裡以「前一天發車」出現，不能在今天重複列一次（否則同一班車出現兩次，畫面也會閃退）。
+     */
+    fun boardingOnDay(journeys: List<Journey>): List<Journey> =
+        journeys.filter { it.departure in 0 until DAY }.distinctBy { it.key }
 }

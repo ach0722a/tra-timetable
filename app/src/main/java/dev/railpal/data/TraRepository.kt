@@ -37,6 +37,7 @@ import dev.railpal.domain.PaidCalendarBooking
 import dev.railpal.domain.ParsedCalendarBooking
 import dev.railpal.domain.ResolvedCalendarTrip
 import dev.railpal.domain.SelectedWidgetRoute
+import dev.railpal.domain.ServiceDay
 import dev.railpal.domain.Station
 import dev.railpal.domain.StopTime
 import dev.railpal.domain.TaiwanCalendar
@@ -354,16 +355,22 @@ class TraRepository(private val context: Context) {
         dataVersion.update { it + 1 }
     }
 
-    /** 搜尋用的車次：當日車次 + 前一日跨午夜仍在行駛的車次（只用本機資料）。 */
+    /**
+     * 搜尋用的車次：當日車次 + 前一日跨午夜仍在行駛的車次（只用本機資料）。
+     * 前一天沒有當日時刻表時用定期時刻表補（不連網），不然凌晨那幾班會不見。
+     */
     private suspend fun tripsForSearch(date: LocalDate): TimetableView {
         val today = localTimetable(date)
         val src = source()
-        val yKey = date.minusDays(1).toString()
-        if (dao.meta(src.sourceId, yKey) == null) return today
-        val carried = dao.trips(src.sourceId, yKey).map { it.toTrip() }
-            .filter { it.stops.last().arrival > 1440 }
-            .map { t -> t.copy(stops = t.stops.map { StopTime(it.stationId, it.arrival - 1440, it.departure - 1440) }) }
-        return today.copy(trips = today.trips + carried)
+        val yesterday = date.minusDays(1)
+        val prev = if (dao.meta(src.sourceId, yesterday.toString()) != null) {
+            dao.trips(src.sourceId, yesterday.toString()).map { it.toTrip() }
+        } else if (src === tdx) {
+            withContext(Dispatchers.Default) { bundled.generalTimetable.forDate(yesterday) }
+        } else {
+            emptyList()
+        }
+        return today.copy(trips = today.trips + ServiceDay.carriedFromPreviousDay(prev))
     }
 
     private suspend fun plannerFor(date: LocalDate): Pair<JourneyPlanner, TimetableKind> = plannerLock.withLock {
@@ -393,7 +400,7 @@ class TraRepository(private val context: Context) {
         val (p, kind) = plannerFor(date)
         val key = "${src.sourceId}/$date/$originId/$destId/$kind"
         val base = searchCache[key] ?: withContext(Dispatchers.Default) {
-            val journeys = p.plan(originId, destId, 0, maxTransferOptions = 80)
+            val journeys = ServiceDay.boardingOnDay(p.plan(originId, destId, 0, maxTransferOptions = 80))
             SearchResult(originId, destId, date, journeys.map { JourneyOption(it, null) }, src.sourceId, kind)
         }.also {
             searchCache[key] = it
