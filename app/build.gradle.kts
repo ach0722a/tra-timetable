@@ -38,8 +38,8 @@ android {
         minSdk = 28
         targetSdk = 36
         // 每次出 APK 都要加：自動更新靠 versionCode 判斷新舊
-        versionCode = 3
-        versionName = "0.3.1"
+        versionCode = 4
+        versionName = "0.4.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         buildConfigField("String", "TDX_CLIENT_ID", secretField("TDX_CLIENT_ID"))
