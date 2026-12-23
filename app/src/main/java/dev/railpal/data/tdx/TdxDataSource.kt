@@ -80,19 +80,19 @@ class TdxDataSource(
     val hasValidToken: Boolean get() = token != null && clock() < tokenExpiry
 
     override suspend fun stations(priority: Priority): List<Station> =
-        get("Station?\$format=JSON", priority) { TdxMapper.stations(it) }
+        get("Station?\$format=JSON", priority) { TdxMapper.stations(it, strict = true) }
 
     override suspend fun timetable(date: LocalDate, priority: Priority): List<Trip> =
-        get("DailyTrainTimetable/TrainDate/$date?\$format=JSON", priority) { TdxMapper.timetable(it) }
+        get("DailyTrainTimetable/TrainDate/$date?\$format=JSON", priority) { TdxMapper.timetable(it, strict = true) }
 
     override suspend fun liveBoard(priority: Priority): List<LiveEntry> =
-        get("TrainLiveBoard?\$format=JSON", priority) { TdxMapper.liveBoard(it) }
+        get("TrainLiveBoard?\$format=JSON", priority) { TdxMapper.liveBoard(it, strict = true) }
 
     override suspend fun fares(originId: String, destId: String, priority: Priority): Map<FareClass, Int> =
-        get("ODFare/$originId/to/$destId?\$format=JSON", priority) { TdxMapper.fares(it) }
+        get("ODFare/$originId/to/$destId?\$format=JSON", priority) { TdxMapper.fares(it, strict = true) }
 
     override suspend fun generalTimetable(priority: Priority): GeneralTimetable =
-        get("GeneralTrainTimetable?\$format=JSON", priority) { TdxMapper.generalTimetable(it) }
+        get("GeneralTrainTimetable?\$format=JSON", priority) { TdxMapper.generalTimetable(it, strict = true) }
 
     /** 原始回應（背景更新定期時刻表時直接存檔，下次啟動用同一個解析器讀）。 */
     suspend fun generalTimetableRaw(priority: Priority = Priority.BACKGROUND): String =
@@ -148,8 +148,22 @@ class TdxDataSource(
                     throw friendly(e2)
                 }
             }
-            withContext(Dispatchers.Default) { parse(body) }
+            withContext(Dispatchers.Default) { parseOrFail(body, parse) }
         }
+
+    /**
+     * 維護頁、公共 Wi-Fi 登入頁、空白內容（狀態碼仍是 200）或缺少必要欄位：一律當成下載失敗，
+     * 讓呼叫端走「沿用本機資料、稍後重試」，不會讓 App 閃退，也不會被當成「成功但沒有任何誤點」。
+     */
+    private fun <T> parseOrFail(body: String, parse: (String) -> T): T = try {
+        parse(body)
+    } catch (e: DataSourceException) {
+        throw e
+    } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        throw DataSourceException("TDX 回應格式錯誤，稍後重試")
+    }
 
     private fun apiRequest(path: String, bearer: String) = Request.Builder()
         .url(baseUrl + path)

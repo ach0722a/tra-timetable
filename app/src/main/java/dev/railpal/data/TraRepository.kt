@@ -495,7 +495,7 @@ class TraRepository(private val context: Context) {
             val st = src.stations(Priority.BACKGROUND)
             if (st.isNotEmpty()) dao.insertStations(st.map { StationEntity.from(src.sourceId, it) })
             val raw = tdx.generalTimetableRaw(Priority.BACKGROUND)
-            if (TdxMapper.generalTimetable(raw).trains.isNotEmpty()) {
+            if (runCatching { TdxMapper.generalTimetable(raw, strict = true) }.getOrNull()?.trains?.isNotEmpty() == true) {
                 withContext(Dispatchers.IO) {
                     val dir = File(context.filesDir, BundledData.DIR).apply { mkdirs() }
                     val tmp = File(dir, BundledData.GENERAL_TIMETABLE + ".tmp")

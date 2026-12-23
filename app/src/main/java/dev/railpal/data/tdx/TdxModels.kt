@@ -32,7 +32,7 @@ data class TdxStation(
 )
 
 @Serializable
-data class TdxStationResponse(@SerialName("Stations") val stations: List<TdxStation> = emptyList())
+data class TdxStationResponse(@SerialName("Stations") val stations: List<TdxStation>? = null)
 
 @Serializable
 data class TdxTrainInfo(
@@ -61,7 +61,7 @@ data class TdxTimetable(
 )
 
 @Serializable
-data class TdxTimetableResponse(@SerialName("TrainTimetables") val timetables: List<TdxTimetable> = emptyList())
+data class TdxTimetableResponse(@SerialName("TrainTimetables") val timetables: List<TdxTimetable>? = null)
 
 @Serializable
 data class TdxServiceDay(
@@ -85,7 +85,7 @@ data class TdxGeneralTimetable(
 data class TdxGeneralTimetableResponse(
     @SerialName("EffectiveDate") val effective: String = "",
     @SerialName("ExpireDate") val expire: String = "",
-    @SerialName("TrainTimetables") val timetables: List<TdxGeneralTimetable> = emptyList(),
+    @SerialName("TrainTimetables") val timetables: List<TdxGeneralTimetable>? = null,
 )
 
 @Serializable
@@ -119,7 +119,7 @@ data class TdxLive(
 )
 
 @Serializable
-data class TdxLiveResponse(@SerialName("TrainLiveBoards") val boards: List<TdxLive> = emptyList())
+data class TdxLiveResponse(@SerialName("TrainLiveBoards") val boards: List<TdxLive>? = null)
 
 @Serializable
 data class TdxFare(
@@ -137,7 +137,7 @@ data class TdxOdFare(
 )
 
 @Serializable
-data class TdxOdFareResponse(@SerialName("ODFares") val odFares: List<TdxOdFare> = emptyList())
+data class TdxOdFareResponse(@SerialName("ODFares") val odFares: List<TdxOdFare>? = null)
 
 @Serializable
 data class TdxToken(
@@ -154,8 +154,8 @@ object TdxMapper {
         explicitNulls = false
     }
 
-    fun stations(body: String): List<Station> =
-        json.decodeFromString<TdxStationResponse>(body).stations
+    fun stations(body: String, strict: Boolean = false): List<Station> =
+        json.decodeFromString<TdxStationResponse>(body).stations.required(strict, "Stations")
             .filter { it.id.isNotBlank() }
             .map {
                 Station(
@@ -165,8 +165,8 @@ object TdxMapper {
                 )
             }
 
-    fun timetable(body: String): List<Trip> =
-        json.decodeFromString<TdxTimetableResponse>(body).timetables.mapNotNull { toTrip(it) }
+    fun timetable(body: String, strict: Boolean = false): List<Trip> =
+        json.decodeFromString<TdxTimetableResponse>(body).timetables.required(strict, "TrainTimetables").mapNotNull { toTrip(it) }
 
     private fun toTrip(tt: TdxTimetable): Trip? {
         if (tt.info.suspended == 1) return null
@@ -189,9 +189,9 @@ object TdxMapper {
     fun cityOf(address: String?): String = address?.let { cityRegex.find(it)?.groupValues?.get(1) }.orEmpty()
 
     /** 定期時刻表（GeneralTrainTimetable，或 APK 內建的精簡版；兩者格式相同）。 */
-    fun generalTimetable(body: String): GeneralTimetable {
+    fun generalTimetable(body: String, strict: Boolean = false): GeneralTimetable {
         val r = json.decodeFromString<TdxGeneralTimetableResponse>(body)
-        val trains = r.timetables.mapNotNull { g ->
+        val trains = r.timetables.required(strict, "TrainTimetables").mapNotNull { g ->
             val trip = toTrip(TdxTimetable(g.info, g.stops)) ?: return@mapNotNull null
             val d = g.serviceDay
             val days = listOf(d.mon, d.tue, d.wed, d.thu, d.fri, d.sat, d.sun)
@@ -220,8 +220,8 @@ object TdxMapper {
     fun cleanTypeName(name: String, typeCode: String? = null, typeId: String? = null): String =
         normalizeTrainTypeName(name, typeCode, typeId)
 
-    fun liveBoard(body: String): List<LiveEntry> =
-        json.decodeFromString<TdxLiveResponse>(body).boards.map {
+    fun liveBoard(body: String, strict: Boolean = false): List<LiveEntry> =
+        json.decodeFromString<TdxLiveResponse>(body).boards.required(strict, "TrainLiveBoards").map {
             LiveEntry(
                 trainNo = it.trainNo.trim(),
                 stationId = it.stationId,
@@ -244,8 +244,8 @@ object TdxMapper {
      * 同一起訖站可能同時有「順行繞島」與「逆行」兩種里程（例如新竹→花壇有 765 km 的環島方向），只採用最短里程那組。
      * 依 TrainType 代碼對應自強／莒光／區間；代碼都對不上時才退回用價格高低排序。
      */
-    fun fares(body: String): Map<FareClass, Int> {
-        val all = json.decodeFromString<TdxOdFareResponse>(body).odFares
+    fun fares(body: String, strict: Boolean = false): Map<FareClass, Int> {
+        val all = json.decodeFromString<TdxOdFareResponse>(body).odFares.required(strict, "ODFares")
         val shortest = all.mapNotNull { it.distance }.minOrNull()
         val priceByType = all.filter { shortest == null || it.distance == null || it.distance <= shortest + 0.01 }
             .mapNotNull { od ->
@@ -269,4 +269,14 @@ object TdxMapper {
     }
 
     fun token(body: String): TdxToken = json.decodeFromString(body)
+
+    /**
+     * 線上 API 的回應一定要有主要清單欄位；維護頁回 `{"Message":...}` 這類合法 JSON 時，
+     * 不能當成「成功但沒有資料」（否則會把全部列車顯示成準點）。內建檔案用寬鬆模式。
+     */
+    private fun <T> List<T>?.required(strict: Boolean, field: String): List<T> =
+        this ?: if (strict) throw MissingFieldException(field) else emptyList()
 }
+
+/** TDX 回應缺少必要欄位（例如維護中回傳的說明 JSON）。 */
+class MissingFieldException(field: String) : IllegalStateException("TDX 回應缺少 $field")
