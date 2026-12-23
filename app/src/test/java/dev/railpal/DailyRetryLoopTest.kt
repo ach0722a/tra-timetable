@@ -90,6 +90,23 @@ class DailyRetryLoopTest {
         assertEquals(1, h.calls())
     }
 
+    /** 審查 I5：手機上已有時刻表時，「立即更新」修改前不連網就說已更新；修改後要真的重抓。 */
+    @Test fun manualRefreshReallyDownloadsEvenWhenDataExists() = runTest {
+        var downloads = 0
+        val loader = DailyTimetableLoader(
+            scope = backgroundScope,
+            hasDay = { true },
+            download = { _, _ -> downloads++; 812 },
+            backoff = realBackoff(),
+        )
+        // 平常（畫面要資料）：已有就不連網
+        assertEquals(DailyFetchResult.AlreadyHave, loader.fetch(day, Priority.TIMETABLE))
+        assertEquals(0, downloads)
+        // 立即更新：真的抓
+        assertEquals(DailyFetchResult.Updated(812), loader.fetch(day, Priority.TIMETABLE, force = true, refresh = true))
+        assertEquals(1, downloads)
+    }
+
     @Test fun successClearsBackoffAndKeepsOldDataOnFailedRefresh() = runTest {
         var stored = false
         var fail = true

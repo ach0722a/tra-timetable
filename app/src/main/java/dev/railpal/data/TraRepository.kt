@@ -341,6 +341,15 @@ class TraRepository(private val context: Context) {
         }
     }
 
+    /**
+     * 設定頁「立即更新時刻表」：今天的時刻表真的重抓一次（就算手機上已有、或剛失敗過）。
+     * 失敗時保留手機上原本的資料。示範資料回傳 null。1 次 TDX 呼叫（明天的還沒抓過才再排 1 次背景預抓）。
+     */
+    suspend fun refreshTimetableNow(): DailyFetchResult? {
+        if (source() !== tdx) return null
+        return dailyLoader.fetch(now().toLocalDate(), Priority.TIMETABLE, force = true, refresh = true)
+    }
+
     /** 實際連網下載一天的時刻表並存起來；空的當作還沒公布（失敗）。 */
     private suspend fun downloadDaily(date: LocalDate, priority: Priority): Int {
         val src = source()

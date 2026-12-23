@@ -9,6 +9,7 @@ import dev.railpal.data.AppSettings
 import dev.railpal.data.BoardEntry
 import dev.railpal.data.CalendarBookingScanner
 import dev.railpal.data.DataSourceException
+import dev.railpal.data.DailyFetchResult
 import dev.railpal.data.FavoriteTrainStatus
 import dev.railpal.data.JourneyOption
 import dev.railpal.data.LiveSnapshot
@@ -1127,13 +1128,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun markBgLocationPrompted() = viewModelScope.launch { repo.settings.markBgLocationPrompted() }
 
-    fun syncNow() = viewModelScope.launch {
-        try {
-            repo.dailySync()
-            _state.update { it.copy(message = "時刻表已更新") }
-            RouteWidget.updateAll(getApplication())
-        } catch (e: DataSourceException) {
-            _state.update { it.copy(message = e.message) }
+    private var syncJob: Job? = null
+
+    /** 「立即更新時刻表」：真的重抓今天的時刻表，並分別顯示等待中、成功、失敗（審查 I5）。 */
+    fun syncNow() {
+        if (syncJob?.isActive == true) {
+            _state.update { it.copy(message = "時刻表更新中，請稍候") }
+            return
+        }
+        syncJob = viewModelScope.launch {
+            _state.update { it.copy(message = "正在更新時刻表…") }
+            val r = try {
+                repo.refreshTimetableNow()
+            } catch (e: DataSourceException) {
+                DailyFetchResult.Failed(e.message ?: "下載失敗")
+            }
+            val msg = when (r) {
+                null -> "目前使用示範資料，不需要更新"
+                is DailyFetchResult.Updated -> "時刻表已更新（今天 ${r.trips} 班）"
+                is DailyFetchResult.Failed -> "時刻表更新失敗（${r.message}），先用手機上的時刻表"
+                is DailyFetchResult.Waiting -> "剛更新失敗，約 ${(r.waitMs / 60_000).coerceAtLeast(1)} 分鐘後再試"
+                DailyFetchResult.AlreadyHave -> "時刻表已是最新"
+            }
+            _state.update { it.copy(message = msg) }
+            if (r is DailyFetchResult.Updated) RouteWidget.updateAllLocalOnly(getApplication())
         }
     }
 
