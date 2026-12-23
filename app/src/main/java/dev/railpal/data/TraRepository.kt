@@ -176,10 +176,20 @@ class TraRepository(private val context: Context) {
         calendarVersion.update { it + 1 }
     }
 
-    /** 各日期當日時刻表的下載狀態。 */
-    val dailyStates = MutableStateFlow<Map<LocalDate, LoadState>>(emptyMap())
+    /** 當日時刻表下載排程：失敗後有等待時間，不會一直重試（審查 S1）。 */
+    private val dailyLoader = DailyTimetableLoader(
+        scope = scope,
+        hasDay = { d -> dao.meta(source().sourceId, d.toString()) != null },
+        download = { d, p -> downloadDaily(d, p) },
+        onStored = { d ->
+            invalidateLocal()
+            // 今天的抓到後，明天的用最低優先順序預抓（不會擋住畫面要用的請求）
+            if (d == now().toLocalDate()) ensureDaily(d.plusDays(1), Priority.BACKGROUND)
+        },
+    )
 
-    private val dailyJobs = HashMap<LocalDate, Pair<Priority, Job>>()
+    /** 各日期當日時刻表的下載狀態。 */
+    val dailyStates: kotlinx.coroutines.flow.StateFlow<Map<LocalDate, LoadState>> get() = dailyLoader.states
 
     companion object {
         val zone: ZoneId = ZoneId.of("Asia/Taipei")
@@ -308,42 +318,31 @@ class TraRepository(private val context: Context) {
     /**
      * 在背景排隊下載某日全台鐵時刻表（一次抓全線，之後所有起訖查詢都在本機算）。
      * 同一天同時只會有一個下載；已經在排隊時，用較高的優先順序再送一次會把佇列裡的請求升級。
+     * 剛失敗過就不送（等待 5、15、60 分鐘），所以畫面重新整理不會變成一直重試。
      */
     fun ensureDaily(date: LocalDate, priority: Priority = Priority.TIMETABLE) {
-        synchronized(dailyJobs) {
-            val running = dailyJobs[date]
-            if (running != null && running.second.isActive && running.first <= priority) return
-            val job = scope.launch { fetchDaily(date, priority) }
-            dailyJobs[date] = priority to job
-        }
+        dailyLoader.ensure(date, priority)
     }
 
     /** 下載並存入 Room；成功回傳 true。被限流時佇列會延後重試，最後仍失敗才標記 FAILED（畫面顯示「稍後重試」）。 */
     suspend fun fetchDaily(date: LocalDate, priority: Priority): Boolean {
-        val src = source()
-        if (src !== tdx) return true
-        val key = date.toString()
-        if (dao.meta(src.sourceId, key) != null) {
-            setDailyState(date, LoadState.READY)
-            return true
-        }
-        setDailyState(date, LoadState.LOADING)
-        return try {
-            val trips = src.timetable(date, priority)
-            if (trips.isEmpty()) throw DataSourceException("當日時刻表尚未公布")
-            dao.replaceDay(src.sourceId, key, trips.map { TripEntity.from(src.sourceId, key, it) }, System.currentTimeMillis())
-            setDailyState(date, LoadState.READY)
-            invalidateLocal()
-            // 今天的抓到後，明天的用最低優先順序預抓（不會擋住畫面要用的請求）
-            if (date == now().toLocalDate()) ensureDaily(date.plusDays(1), Priority.BACKGROUND)
-            true
-        } catch (e: DataSourceException) {
-            setDailyState(date, LoadState.FAILED)
-            false
+        if (source() !== tdx) return true
+        return when (dailyLoader.fetch(date, priority)) {
+            is DailyFetchResult.Updated, DailyFetchResult.AlreadyHave -> true
+            else -> false
         }
     }
 
-    private fun setDailyState(date: LocalDate, s: LoadState) = dailyStates.update { it + (date to s) }
+    /** 實際連網下載一天的時刻表並存起來；空的當作還沒公布（失敗）。 */
+    private suspend fun downloadDaily(date: LocalDate, priority: Priority): Int {
+        val src = source()
+        if (src !== tdx) return 0
+        val trips = src.timetable(date, priority)
+        if (trips.isEmpty()) throw DataSourceException("當日時刻表尚未公布")
+        val key = date.toString()
+        dao.replaceDay(src.sourceId, key, trips.map { TripEntity.from(src.sourceId, key, it) }, System.currentTimeMillis())
+        return trips.size
+    }
 
     private suspend fun invalidateLocal() {
         plannerLock.withLock {

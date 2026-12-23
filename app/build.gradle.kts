@@ -20,9 +20,10 @@ val embedKeys = (project.findProperty("tdx.embed") as String?)?.toBoolean() ?: t
 //   -Ptdx.mock=true        強制使用離線示範資料
 //   -Ptdx.fake=429         假 TDX：所有 API 回 429（不連網）
 //   -Ptdx.fake=replay      假 TDX：回放內建／錄好的資料（不連網），可用 logcat TdxCalls 數呼叫次數
+//   -Ptdx.fake=500|html|offline|slow  假 TDX 錯誤情境（伺服器錯誤、維護網頁、離線、即時動態慢 20 秒）
 val forceMock = (project.findProperty("tdx.mock") as String?)?.toBoolean() ?: false
 val fakeMode = (project.findProperty("tdx.fake") as String?)?.trim().orEmpty()
-require(fakeMode in listOf("", "429", "replay")) { "tdx.fake 只能是 429 或 replay" }
+require(fakeMode in listOf("", "429", "replay", "500", "html", "offline", "slow")) { "tdx.fake 只能是 429、replay、500、html、offline 或 slow" }
 fun secretField(name: String): String {
     val v = if (embedKeys) localProps.getProperty(name, "").trim() else ""
     return "\"" + v.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
