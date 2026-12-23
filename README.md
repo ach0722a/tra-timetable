@@ -29,6 +29,7 @@ Android（Kotlin + Jetpack Compose + Material 3 + Glance）。無廣告、無付
 ```
 powershell -ExecutionPolicy Bypass -File scripts\tdx-local-properties.ps1   # 從認證管理員 tdx/api 寫入 local.properties
 ./gradlew test                                  # 單元測試（MockWebServer，不消耗 TDX 配額）
+./gradlew connectedDebugAndroidTest -Ptdx.embed=false -Ptdx.mock=true  # 接模擬器：把各尺寸小工具畫出來，檢查座位等文字沒被切掉
 ./gradlew assembleDebug -Ptdx.embed=true        # 內建金鑰（預設即為 true；APK 只放私人雲端資料夾，不上 GitHub 或任何公開處）
 ./gradlew assembleDebug -Ptdx.embed=false       # 不含金鑰
 ./gradlew assembleDebug -Ptdx.fake=429 -Ptdx.embed=false     # 模擬器測試：假 429 限流（不連網）

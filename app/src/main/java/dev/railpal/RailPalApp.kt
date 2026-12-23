@@ -2,10 +2,12 @@ package dev.railpal
 
 import android.app.Application
 import android.content.Context
+import android.content.res.Configuration
 import dev.railpal.data.CalendarChangeObserver
 import dev.railpal.data.TraRepository
 import dev.railpal.riding.AutoBoardingMonitorWorker
 import dev.railpal.riding.RidingNotifications
+import dev.railpal.widget.RouteWidget
 import dev.railpal.work.DailySyncWorker
 import dev.railpal.work.MonthlyFareWorker
 import dev.railpal.work.WeeklySyncWorker
@@ -31,8 +33,19 @@ class RailPalApp : Application() {
         )
     }
 
+    private var lastFontScale = 0f
+
+    /** 系統字體大小改變時立刻重排小工具，不用等下次定時更新（純本機，0 次 TDX 呼叫）。 */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (newConfig.fontScale == lastFontScale) return
+        lastFontScale = newConfig.fontScale
+        appScope.launch { runCatching { RouteWidget.onFontScaleChanged(this@RailPalApp, newConfig.fontScale) } }
+    }
+
     override fun onCreate() {
         super.onCreate()
+        lastFontScale = resources.configuration.fontScale
         RidingNotifications.ensureChannels(this)
         DailySyncWorker.schedule(this)
         WeeklySyncWorker.schedule(this)

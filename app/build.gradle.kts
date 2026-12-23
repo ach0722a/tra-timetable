@@ -37,8 +37,9 @@ android {
         minSdk = 28
         targetSdk = 36
         // 每次出 APK 都要加：自動更新靠 versionCode 判斷新舊
-        versionCode = 2
-        versionName = "0.3.0"
+        versionCode = 3
+        versionName = "0.3.1"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         buildConfigField("String", "TDX_CLIENT_ID", secretField("TDX_CLIENT_ID"))
         buildConfigField("String", "TDX_CLIENT_SECRET", secretField("TDX_CLIENT_SECRET"))
@@ -111,4 +112,7 @@ dependencies {
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     // Room 遷移 SQL 在 JVM 上用真的 SQLite 驗證
     testImplementation("org.xerial:sqlite-jdbc:3.47.1.0")
+    // 小工具實際畫出來檢查有沒有被切掉（要接模擬器）
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
 }
