@@ -957,14 +957,15 @@ private fun PreviewStatusPill(
     lateText: Color,
 ) {
     val isLate = delay != null && delay > 0
+    val noData = delay == null
     Text(
         text = WidgetThemeColors.statusText(delay),
-        color = if (isLate) lateText else onTimeText,
+        color = if (isLate) lateText else if (noData) MaterialTheme.colorScheme.onSurfaceVariant else onTimeText,
         fontSize = fontSp.sp,
-        fontWeight = FontWeight.Bold,
+        fontWeight = if (noData) FontWeight.Normal else FontWeight.Bold,
         maxLines = 1,
         modifier = Modifier
-            .background(if (isLate) lateBg else onTimeBg, RoundedCornerShape(50))
+            .background(if (isLate) lateBg else if (noData) MaterialTheme.colorScheme.surfaceVariant else onTimeBg, RoundedCornerShape(50))
             .padding(horizontal = 8.dp, vertical = 3.dp),
     )
 }

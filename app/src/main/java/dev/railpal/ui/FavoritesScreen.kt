@@ -357,7 +357,7 @@ fun FavoriteTrainCard(
 ) {
     val fav = status.favorite
     val opt = status.option
-    val live = state.live?.trains?.get(fav.trainNo)
+    val live = state.live?.usableTrains()?.get(fav.trainNo)
     val delay = live?.delayMinutes
     val delayed = TrainEta.isDelayed(delay)
     Surface(
@@ -410,7 +410,7 @@ fun FavoriteTrainCard(
                             softWrap = false,
                         )
                         Spacer(Modifier.width(10.dp))
-                        DelayChip(live)
+                        DelayChip(live, short = true)
                     }
                 }
             }

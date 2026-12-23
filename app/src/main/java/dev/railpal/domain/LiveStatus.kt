@@ -1,6 +1,7 @@
 package dev.railpal.domain
 
 import java.time.Instant
+import java.time.LocalDate
 import java.time.OffsetDateTime
 
 enum class TrainStationStatus { APPROACHING, AT_STATION, DEPARTED }
@@ -35,6 +36,79 @@ data class TrainLive(
 }
 
 fun delayText(delay: Int): String = if (delay <= 0) "準點" else "晚 $delay 分"
+
+/** 某班車此刻的即時狀態（審查 I2）：準點、晚 N 分、尚無即時資料三種，全 App 用同一套文字。 */
+sealed interface LiveState {
+    data object OnTime : LiveState
+    data class Late(val minutes: Int) : LiveState
+    data object NoData : LiveState
+
+    /** 完整文字（詳情、首頁卡片、分享文字）。 */
+    val text: String
+        get() = when (this) {
+            OnTime -> "準點"
+            is Late -> "晚 $minutes 分"
+            NoData -> LiveRules.NO_DATA
+        }
+
+    /** 窄欄位（結果列、看板列、小工具）用的短文字。 */
+    val shortText: String
+        get() = when (this) {
+            OnTime -> "準點"
+            is Late -> "晚${minutes}分"
+            NoData -> LiveRules.NO_DATA_SHORT
+        }
+
+    companion object {
+        fun of(live: TrainLive?): LiveState = when {
+            live == null -> NoData
+            live.delayMinutes > 0 -> Late(live.delayMinutes)
+            else -> OnTime
+        }
+
+        fun ofDelay(delayMinutes: Int?): LiveState = when {
+            delayMinutes == null -> NoData
+            delayMinutes > 0 -> Late(delayMinutes)
+            else -> OnTime
+        }
+    }
+}
+
+/**
+ * 什麼時候可以用即時資料（審查 I1、I2）。
+ * - 只用在「發車那天是今天」的車次（查明天就不能套今天的誤點）；前一天發車、過午夜還在跑的車也算。
+ * - 資料超過 [STALE_MS] 要標時間；超過 [EXPIRE_MS] 就不再顯示誤點（當作尚無資料）。
+ */
+object LiveRules {
+    const val NO_DATA = "尚無即時資料"
+    const val NO_DATA_SHORT = "尚無資料"
+    const val STALE_MS = 5 * 60_000L
+    const val EXPIRE_MS = 15 * 60_000L
+
+    /**
+     * 查 [queryDate] 那天的 [trip]，能不能套用此刻（[today]、[nowMinutes]）的即時資料。
+     * 發車那天 = 查詢日 + [Trip.dayOffset]。前一天發車的車，只在它還沒跑完（最後到站後 60 分鐘內）時才算。
+     */
+    fun appliesTo(queryDate: LocalDate, trip: Trip, today: LocalDate, nowMinutes: Int): Boolean {
+        val serviceDate = queryDate.plusDays(trip.dayOffset.toLong())
+        if (serviceDate == today) return true
+        if (serviceDate != today.minusDays(1)) return false
+        // 換算成「發車那天 00:00 起算」的分鐘數
+        val lastArrival = trip.stops.last().arrival - trip.dayOffset * 1440
+        return nowMinutes + 1440 <= lastArrival + 60
+    }
+
+    /** 這份即時資料還能不能用（沒抓過或超過 15 分鐘都不能）。 */
+    fun usable(fetchedAt: Long, nowMs: Long): Boolean = fetchedAt > 0 && nowMs - fetchedAt <= EXPIRE_MS
+
+    /** 資料有點舊（5～15 分鐘）時要加的說明，例如「8 分鐘前的資料」。 */
+    fun ageNote(fetchedAt: Long, nowMs: Long): String? {
+        if (fetchedAt <= 0) return null
+        val age = nowMs - fetchedAt
+        if (age < STALE_MS || age > EXPIRE_MS) return null
+        return "${age / 60_000} 分鐘前的資料"
+    }
+}
 
 /** 一個停靠站加上推估時刻。 */
 data class EstimatedStop(

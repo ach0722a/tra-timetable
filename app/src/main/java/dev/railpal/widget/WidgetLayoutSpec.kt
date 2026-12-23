@@ -327,9 +327,10 @@ object WidgetThemeColors {
         TrainClass.OTHER -> trainOther
     }
 
-    /** 格式化準點／誤點狀態文字。 */
+    /** 格式化準點／誤點狀態文字；沒有即時資料（null）寫「尚無資料」，不再當成準點（審查 I2）。 */
     fun statusText(delayMinutes: Int?): String = when {
-        delayMinutes == null || delayMinutes <= 0 -> "準點"
+        delayMinutes == null -> dev.railpal.domain.LiveRules.NO_DATA_SHORT
+        delayMinutes <= 0 -> "準點"
         else -> "晚 ${delayMinutes} 分"
     }
 }

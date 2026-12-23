@@ -379,7 +379,7 @@ class RouteWidget : GlanceAppWidget() {
                     if (key.isNotEmpty() && key !in this) put(key, s)
                 }
             }
-            val liveMap = live?.trains.orEmpty()
+            val liveMap = live?.usableTrains().orEmpty()
             val legCards = booking.legs.map { leg ->
                 val isOperatingToday = leg.departDateTime.toLocalDate() == today || leg.arriveDateTime.toLocalDate() == today
                 val trainLive = if (isOperatingToday) {
@@ -433,7 +433,7 @@ class RouteWidget : GlanceAppWidget() {
         ): WidgetBookingCard? {
             val leg = selection.trip.directLeg ?: return null
             val b = selection.trip.booking
-            val delay = if (selection.isToday) (live?.delayMinutes ?: 0).coerceAtLeast(0) else null
+            val delay = if (selection.isToday) live?.delayMinutes?.coerceAtLeast(0) else null
             val scheduledArr = TimeParser.format(leg.arrival)
             val estimatedArr = TrainEta.formatEstimatedTime(leg.arrival, delay)
             return WidgetBookingCard(
@@ -624,7 +624,7 @@ class RouteWidget : GlanceAppWidget() {
                     repo.trainByNo(ridingSession.trainNo, today) ?: repo.trainByNo(ridingSession.trainNo, today.minusDays(1))
                 }.getOrNull()
                 val stationsById = runCatching { repo.stations().associateBy { it.id } }.getOrDefault(emptyMap())
-                val trainLive = live?.trains?.get(ridingSession.trainNo)
+                val trainLive = live?.usableTrains()?.get(ridingSession.trainNo)
                 val ridingCard = buildRidingCard(
                     session = ridingSession,
                     trip = trip,
@@ -669,7 +669,7 @@ class RouteWidget : GlanceAppWidget() {
                     } else null
                     val bookingCard = bookingSel?.let { sel ->
                         val trainNo = sel.trip.trainNo
-                        buildBookingCard(sel, trainNo?.let { live?.trains?.get(it) })
+                        buildBookingCard(sel, trainNo?.let { live?.usableTrains()?.get(it) })
                     }
                     if (bookingCard != null) {
                         resolveWidgetState(
@@ -701,7 +701,7 @@ class RouteWidget : GlanceAppWidget() {
                                         scheduledArrMin = o.journey.arrival,
                                         rawTypeName = first.trip.typeName,
                                         trainNo = first.trip.trainNo,
-                                        delayMinutes = live?.trains?.get(first.trip.trainNo)?.delayMinutes,
+                                        delayMinutes = live?.usableTrains()?.get(first.trip.trainNo)?.delayMinutes,
                                         transfer = !o.journey.isDirect,
                                         isFavoriteTrain = o.journey.isDirect && first.trip.trainNo in up.favoriteTrainNos,
                                         label = labels[idx],
@@ -1477,18 +1477,19 @@ class RouteWidget : GlanceAppWidget() {
     @Composable
     private fun StatusPill(delay: Int?, fontSp: Int, compact: Boolean = false) {
         val isLate = delay != null && delay > 0
+        val noData = delay == null
         Box(
             modifier = GlanceModifier
-                .background(if (isLate) GlancePalette.lateBg else GlancePalette.onTimeBg)
+                .background(if (isLate) GlancePalette.lateBg else if (noData) GlancePalette.tagBg else GlancePalette.onTimeBg)
                 .cornerRadius(999.dp)
                 .padding(horizontal = if (compact) 6.dp else 8.dp, vertical = if (compact) 2.dp else 3.dp),
         ) {
             Text(
                 text = WidgetThemeColors.statusText(delay),
                 style = TextStyle(
-                    color = if (isLate) GlancePalette.lateText else GlancePalette.onTimeText,
+                    color = if (isLate) GlancePalette.lateText else if (noData) GlancePalette.textSecondary else GlancePalette.onTimeText,
                     fontSize = fontSp.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = if (noData) FontWeight.Normal else FontWeight.Bold,
                 ),
                 maxLines = 1,
             )

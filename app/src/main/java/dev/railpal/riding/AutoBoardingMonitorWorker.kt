@@ -46,7 +46,7 @@ class AutoBoardingMonitorWorker(context: Context, params: WorkerParameters) : Co
         }
         if (candidates.isEmpty()) return Result.success()
 
-        val cachedLive = repo.cachedLive()?.trains.orEmpty()
+        val cachedLive = repo.cachedLive()?.usableTrains().orEmpty()
         val inTimeWindow = candidates.filter { c ->
             val fromIdx = c.trip.indexOf(c.originStationId)
             if (fromIdx < 0 || fromIdx >= c.trip.stops.lastIndex) return@filter false

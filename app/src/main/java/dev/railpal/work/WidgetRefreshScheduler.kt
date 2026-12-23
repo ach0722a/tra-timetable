@@ -44,7 +44,7 @@ object WidgetRefreshScheduler {
             ?.filter { it.departDateTime.toLocalDate() == now.toLocalDate() }
             ?.map { leg ->
                 val depMin = leg.departDateTime.hour * 60 + leg.departDateTime.minute
-                val delay = live?.trains?.get(leg.trainNo)?.delayMinutes ?: 0
+                val delay = live?.usableTrains()?.get(leg.trainNo)?.delayMinutes ?: 0
                 TrainEta.estimatedMinutes(depMin, delay)
             }
             .orEmpty()
@@ -52,7 +52,7 @@ object WidgetRefreshScheduler {
             ?.takeIf { it.isToday }
             ?.trip?.directLeg
             ?.let { leg ->
-                val delay = live?.trains?.get(leg.trip.trainNo)?.delayMinutes ?: 0
+                val delay = live?.usableTrains()?.get(leg.trip.trainNo)?.delayMinutes ?: 0
                 TrainEta.estimatedMinutes(leg.departure, delay)
             }
         val routes = runCatching { repo.selectedWidgetRoutes(repo.dayType(now.toLocalDate())).take(2) }.getOrDefault(emptyList())
@@ -65,7 +65,7 @@ object WidgetRefreshScheduler {
                 }.getOrNull()
                 val firstOpt = up?.options?.firstOrNull() ?: return@forEach
                 val firstLeg = firstOpt.journey.legs.first()
-                val delay = live?.trains?.get(firstLeg.trip.trainNo)?.delayMinutes ?: 0
+                val delay = live?.usableTrains()?.get(firstLeg.trip.trainNo)?.delayMinutes ?: 0
                 add(TrainEta.estimatedMinutes(firstOpt.journey.departure, delay))
             }
         }

@@ -121,7 +121,7 @@ class FilterAndFareTest {
         assertEquals("準點", rowStatus(o, live("B", TrainStationStatus.AT_STATION, 0), true, 0).text)
         assertTrue(rowStatus(o, null, true, 700).gone)
         assertFalse(rowStatus(o, null, false, 700).gone)
-        assertEquals("準點", rowStatus(o, null, true, 600).text)
+        assertEquals("尚無資料", rowStatus(o, null, true, 600).text)
     }
 
     @Test fun onTimeRowsShowOnTimeAndOnlyDelaysAreRed() {
@@ -134,10 +134,10 @@ class FilterAndFareTest {
         assertEquals(RailColors.onTime, onTime.color)
         assertFalse(onTime.gone)
 
-        // 今天、還沒發車、沒有即時資料：也顯示準點（不再是空白）
+        // 今天、還沒發車、沒有即時資料：寫「尚無資料」（一般字色），不能當成準點（審查 I2）
         val noLive = rowStatus(o, null, true, 0)
-        assertEquals("準點", noLive.text)
-        assertEquals(RailColors.onTime, noLive.color)
+        assertEquals("尚無資料", noLive.text)
+        assertNull(noLive.color)
         assertFalse(noLive.gone)
 
         // 晚 N 分：唯一的紅字

@@ -47,7 +47,7 @@ import dev.railpal.domain.TrainStationStatus
 fun MapScreen(state: UiState, vm: MainViewModel, modifier: Modifier = Modifier) {
     val stations = state.stations.filter { it.lat != null && it.lon != null }
     val byId = stations.associateBy { it.id }
-    val trains = state.live?.trains?.values.orEmpty().filter { byId.containsKey(it.stationId) }
+    val trains = state.live?.usableTrains()?.values.orEmpty().filter { byId.containsKey(it.stationId) }
     val routeIds = setOfNotNull(state.result?.originId, state.result?.destId)
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }

@@ -62,6 +62,7 @@ import dev.railpal.domain.EstimatedStop
 import dev.railpal.domain.Leg
 import dev.railpal.domain.TimeParser
 import dev.railpal.domain.TrainEta
+import dev.railpal.domain.LiveRules
 import dev.railpal.domain.TrainLive
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -84,11 +85,16 @@ fun DetailScreen(
     }
     val j = option.journey
     val names = state.stations.associate { it.id to it.name }
-    val live = state.live?.trains.orEmpty()
     val ctx = LocalContext.current
     val now = TraRepository.now()
     val displayDate = state.selectedDate ?: state.result?.date ?: now.toLocalDate()
     val isToday = displayDate == now.toLocalDate()
+    // 只有發車那天是今天的車次才套即時資料（審查 I1：查明天不能帶出今天的誤點）
+    val allLive = state.live?.usableTrains().orEmpty()
+    val live = j.legs.filter {
+        LiveRules.appliesTo(displayDate, it.trip, now.toLocalDate(), now.hour * 60 + now.minute)
+    }.mapNotNull { l -> allLive[l.trip.trainNo]?.let { l.trip.trainNo to it } }.toMap()
+    val liveAge = state.live?.ageNote()
     val nowMin = if (isToday) now.hour * 60 + now.minute else null
     val slack = DelayMerger.transferSlack(j, live) { TraRepository.transferOverrides[it] ?: vm.settings.value.minTransfer }
     val favTrains by vm.favoriteTrains.collectAsState()
@@ -249,6 +255,8 @@ fun DetailScreen(
                 item(key = "leg$i") {
                     LegCard(
                         leg, live[leg.trip.trainNo], names, nowMin,
+                        noLiveText = if (isToday) "${LiveRules.NO_DATA}（未發車或已抵達）" else "不是今天的班次，不顯示即時資料",
+                        liveAge = liveAge,
                         isFavoriteTrain = legFav,
                         isRiding = isRidingLeg,
                         showBoardAction = !j.isDirect,
@@ -297,6 +305,8 @@ private fun LegCard(
     live: TrainLive?,
     names: Map<String, String>,
     nowMin: Int?,
+    noLiveText: String,
+    liveAge: String?,
     isFavoriteTrain: Boolean,
     isRiding: Boolean,
     showBoardAction: Boolean,
@@ -314,7 +324,7 @@ private fun LegCard(
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.weight(1f),
                 )
-                DelayChip(live)
+                if (live != null) DelayChip(live)
                 IconButton(onClick = onToggleFavoriteTrain, modifier = Modifier.size(36.dp)) {
                     Icon(
                         if (isFavoriteTrain) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
@@ -324,8 +334,11 @@ private fun LegCard(
                 }
             }
             Text(
-                live?.let { "目前位置：${it.positionText}" + (it.updatedAt?.let { u -> "（${java.time.ZonedDateTime.ofInstant(u, TraRepository.zone).toLocalTime().withNano(0)} 更新）" } ?: "") }
-                    ?: "尚無即時資料（未發車或已抵達）",
+                live?.let {
+                    "目前位置：${it.positionText}" +
+                        (it.updatedAt?.let { u -> "（${java.time.ZonedDateTime.ofInstant(u, TraRepository.zone).toLocalTime().withNano(0)} 更新）" } ?: "") +
+                        (liveAge?.let { a -> "・$a" } ?: "")
+                } ?: noLiveText,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),

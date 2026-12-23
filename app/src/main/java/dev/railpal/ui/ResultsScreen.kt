@@ -68,6 +68,7 @@ import dev.railpal.data.TraRepository
 import dev.railpal.data.db.HistoryEntity
 import dev.railpal.domain.Leg
 import dev.railpal.domain.TimeParser
+import dev.railpal.domain.LiveRules
 import dev.railpal.domain.TrainEta
 import dev.railpal.domain.TrainLive
 import dev.railpal.domain.TrainStationStatus
@@ -77,22 +78,24 @@ import dev.railpal.domain.TrainStationStatus
  */
 data class RowStatus(val text: String, val color: Color?, val gone: Boolean)
 
-fun rowStatus(o: JourneyOption, live: TrainLive?, isToday: Boolean, nowMin: Int): RowStatus {
+fun rowStatus(o: JourneyOption, live: TrainLive?, isToday: Boolean, nowMin: Int, liveApplies: Boolean = isToday): RowStatus {
     val leg = o.journey.legs.first()
-    if (live != null) {
-        val pos = leg.trip.indexOf(live.stationId)
-        val passed = pos > leg.fromIndex || (pos == leg.fromIndex && live.status == TrainStationStatus.DEPARTED)
+    // 發車那天不是今天的車（例如查明天）不套用即時資料（審查 I1）
+    val l = if (liveApplies) live else null
+    if (l != null) {
+        val pos = leg.trip.indexOf(l.stationId)
+        val passed = pos > leg.fromIndex || (pos == leg.fromIndex && l.status == TrainStationStatus.DEPARTED)
         return when {
             passed -> RowStatus("已過站", null, true) // 灰色，與已開走的列一致
-            live.delayMinutes > 0 -> RowStatus("晚${live.delayMinutes}分", RailColors.late, false)
+            l.delayMinutes > 0 -> RowStatus("晚${l.delayMinutes}分", RailColors.late, false)
             else -> RowStatus("準點", RailColors.onTime, false)
         }
     }
-    // 沒有即時資料：今天已過發車時間 → 已開出（灰）；今天尚未發車 → 沒有誤點通報，顯示準點；其他日期不顯示。
+    // 沒有即時資料：今天已過發車時間 → 已開出（灰）；今天尚未發車 → 「尚無資料」（不再當成準點，審查 I2）；其他日期不顯示。
     return when {
         !isToday -> RowStatus("", null, false)
         leg.departure < nowMin -> RowStatus("已開出", null, true)
-        else -> RowStatus("準點", RailColors.onTime, false)
+        else -> RowStatus(LiveRules.NO_DATA_SHORT, null, false)
     }
 }
 
@@ -197,7 +200,7 @@ fun ResultsScreen(
         favTrains.filter { it.originId == res.originId && it.destId == res.destId }.map { it.trainNo }.toSet()
     }
     val list = state.filtered
-    val live = state.live?.trains.orEmpty()
+    val live = state.live?.usableTrains().orEmpty()
     val now = TraRepository.now()
     val isToday = res.date == now.toLocalDate()
     val nowMin = now.hour * 60 + now.minute
@@ -287,7 +290,10 @@ fun ResultsScreen(
                 itemsIndexed(list, key = { _, o -> o.journey.key }) { _, o ->
                     val firstLeg = o.journey.legs.first()
                     val trainLive = live[firstLeg.trip.trainNo]
-                    val st = rowStatus(o, trainLive, isToday, nowMin)
+                    val st = rowStatus(
+                        o, trainLive, isToday, nowMin,
+                        liveApplies = LiveRules.appliesTo(res.date, firstLeg.trip, now.toLocalDate(), nowMin),
+                    )
                     val firstTrip = firstLeg.trip
                     val isFavTrain = o.journey.isDirect && firstTrip.trainNo in favTrainNos
                     val originName = names[res.originId] ?: res.originId

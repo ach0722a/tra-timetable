@@ -48,7 +48,7 @@ import dev.railpal.domain.TrainStationStatus
 fun BoardScreen(state: UiState, vm: MainViewModel, twoPane: Boolean, modifier: Modifier = Modifier) {
     val st = state.boardStation ?: return
     val names = state.stations.associate { it.id to it.name }
-    val live = state.live?.trains.orEmpty()
+    val live = state.live?.usableTrains().orEmpty()
     val nowMin = TraRepository.nowMinutes()
     var dir by remember { mutableIntStateOf(-1) } // -1 全部、0 順行、1 逆行
     val list = state.board.filter { dir < 0 || it.trip.direction == dir }
@@ -124,7 +124,7 @@ private fun BoardRow(e: BoardEntry, names: Map<String, String>, live: dev.railpa
         )
         val (txt, color) = when {
             passed -> "已過站" to MaterialTheme.colorScheme.outline
-            live == null -> if (time < nowMin) "已開出" to MaterialTheme.colorScheme.outline else "準點" to RailColors.onTime
+            live == null -> if (time < nowMin) "已開出" to MaterialTheme.colorScheme.outline else dev.railpal.domain.LiveRules.NO_DATA_SHORT to MaterialTheme.colorScheme.outline
             live.status == TrainStationStatus.AT_STATION && pos == e.stopIndex -> "停靠中" to MaterialTheme.colorScheme.primary
             live.delayMinutes > 0 -> "晚${live.delayMinutes}分" to RailColors.late
             else -> "準點" to RailColors.onTime

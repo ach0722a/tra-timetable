@@ -39,6 +39,8 @@ import dev.railpal.domain.Journey
 import dev.railpal.domain.Leg
 import dev.railpal.domain.LocationOriginResolver
 import dev.railpal.domain.PaidCalendarBooking
+import dev.railpal.domain.LiveRules
+import dev.railpal.domain.LiveState
 import dev.railpal.domain.QueryDate
 import dev.railpal.domain.ResolvedCalendarTrip
 import dev.railpal.domain.RowLabels
@@ -950,7 +952,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val names = s.stations.associate { it.id to it.name }
         val list = s.filtered
         val start = list.indexOfFirst { it.journey.departure >= s.anchorMinutes }.coerceAtLeast(0)
-        val live = s.live?.trains.orEmpty()
+        val live = s.live?.usableTrains().orEmpty()
+        val now = TraRepository.now()
+        val nowMin = now.hour * 60 + now.minute
         return buildString {
             append("${names[res.originId]} → ${names[res.destId]}　${res.date.format(dateFmt)}\n")
             list.drop(start).take(8).forEach { o ->
@@ -959,7 +963,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 append("${TimeParser.format(j.departure)} → ${TimeParser.format(j.arrival)}　")
                 append(j.legs.joinToString("＋") { "${it.trip.displayTypeName} ${it.trip.trainNo}" })
                 if (!j.isDirect) append("（${j.transferStationIds.joinToString("、") { names[it] ?: it }} 轉）")
-                live[first.trainNo]?.let { append("　${it.delayText}") }
+                // 只有今天發車、還沒開走的車才寫即時狀態（審查 I1、I2）
+                val l = live[first.trainNo]
+                val sameDay = res.date == now.toLocalDate()
+                if (LiveRules.appliesTo(res.date, first, now.toLocalDate(), nowMin) && (l != null || (sameDay && j.departure >= nowMin))) {
+                    append("　" + LiveState.of(l).text)
+                }
                 o.fare?.let { append("　$${it}${if (o.fareApprox) " 約" else ""}") }
                 append('\n')
             }
@@ -1064,7 +1073,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     repo.trainByNo(session.trainNo, today) ?: repo.trainByNo(session.trainNo, today.minusDays(1))
                 }.getOrNull() ?: return@launch
                 val stationsById = _state.value.stations.associateBy { it.id }
-                val live = (_state.value.live ?: repo.cachedLive())?.trains?.get(trip.trainNo)
+                val live = (_state.value.live ?: repo.cachedLive())?.usableTrains()?.get(trip.trainNo)
                 val progress = dev.railpal.domain.RidingTracker.evaluate(
                     session = session,
                     trip = trip,

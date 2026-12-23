@@ -108,7 +108,14 @@ data class FavoriteTrainStatus(
     val trainClass: TrainClass get() = TrainClass.from(displayTypeName)
 }
 
-data class LiveSnapshot(val trains: Map<String, TrainLive>, val fetchedAt: Long, val error: String?)
+data class LiveSnapshot(val trains: Map<String, TrainLive>, val fetchedAt: Long, val error: String?) {
+    /** 還能用的即時資料：沒抓過或超過 15 分鐘就是空的（審查 I2：不能拿很久以前的資料顯示準點／誤點）。 */
+    fun usableTrains(nowMs: Long = System.currentTimeMillis()): Map<String, TrainLive> =
+        if (dev.railpal.domain.LiveRules.usable(fetchedAt, nowMs)) trains else emptyMap()
+
+    /** 資料 5～15 分鐘前抓的：畫面要標「N 分鐘前的資料」。 */
+    fun ageNote(nowMs: Long = System.currentTimeMillis()): String? = dev.railpal.domain.LiveRules.ageNote(fetchedAt, nowMs)
+}
 
 /** 車站看板的一列：某車次在該站的到／離站。 */
 data class BoardEntry(val trip: Trip, val stopIndex: Int) {
@@ -759,7 +766,7 @@ class TraRepository(private val context: Context) {
     ): WidgetBookingSelection? {
         val resolved = runCatching { resolveCalendarBookings(now.toLocalDate(), paidBookings) }.getOrDefault(emptyList())
         if (resolved.isEmpty()) return null
-        val delays = live?.trains?.mapValues { it.value.delayMinutes }.orEmpty()
+        val delays = live?.usableTrains()?.mapValues { it.value.delayMinutes }.orEmpty()
         return CalendarTripResolver.selectForWidget(resolved, now, delays)
     }
 
@@ -920,7 +927,7 @@ class TraRepository(private val context: Context) {
         val n = now()
         val nowMin = n.hour * 60 + n.minute
         val res = search(originId, destId, n.toLocalDate(), withFares = false)
-        val trains = live?.trains ?: emptyMap()
+        val trains = live?.usableTrains() ?: emptyMap()
         val remaining = res.options.filter { o ->
             val first = o.journey.legs.first()
             first.departure + (trains[first.trip.trainNo]?.delayMinutes ?: 0) >= nowMin

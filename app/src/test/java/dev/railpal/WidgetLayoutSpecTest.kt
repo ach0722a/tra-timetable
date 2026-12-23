@@ -110,7 +110,7 @@ class WidgetLayoutSpecTest {
         assertEquals(WidgetThemeColors.trainLocal, WidgetThemeColors.trainTypeColor("區間"))
         assertEquals(WidgetThemeColors.trainFastLocal, WidgetThemeColors.trainTypeColor("區間快"))
 
-        assertEquals("準點", WidgetThemeColors.statusText(null))
+        assertEquals("尚無資料", WidgetThemeColors.statusText(null))
         assertEquals("準點", WidgetThemeColors.statusText(0))
         assertEquals("晚 3 分", WidgetThemeColors.statusText(3))
     }

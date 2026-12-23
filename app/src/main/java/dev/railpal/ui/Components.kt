@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.sp
 import dev.railpal.domain.TrainClass
 import dev.railpal.domain.TrainLive
 import dev.railpal.domain.Trip
-import dev.railpal.domain.delayText
+import dev.railpal.domain.LiveState
 import dev.railpal.domain.normalizeTrainTypeName
 
 /** 全 App 統一車種膠囊標籤（自強3000 採專屬靛紫色，一般自強採暖紅色，不換行）。 */
@@ -71,16 +71,23 @@ fun TrainBadge(typeName: String, trainNo: String, modifier: Modifier = Modifier)
     }
 }
 
-/** 誤點狀態小標籤。沒有即時資料（還沒開出、沒有誤點通報）時顯示「準點」。 */
+/**
+ * 即時狀態小標籤（審查 I2）：有資料才寫「準點」或「晚 N 分」；沒有資料寫「尚無即時資料」（灰色），
+ * 不再把「沒有資料」當成準點。[short] 用在窄欄位。
+ */
 @Composable
-fun DelayChip(live: TrainLive?, modifier: Modifier = Modifier) {
-    val minutes = live?.delayMinutes ?: 0
-    val c = RailColors.delay(minutes)
+fun DelayChip(live: TrainLive?, modifier: Modifier = Modifier, short: Boolean = false) {
+    val state = LiveState.of(live)
+    val c = when (state) {
+        LiveState.NoData -> MaterialTheme.colorScheme.outline
+        is LiveState.Late -> RailColors.delay(state.minutes)
+        LiveState.OnTime -> RailColors.delay(0)
+    }
     Text(
-        delayText(minutes),
+        if (short) state.shortText else state.text,
         color = c,
         fontSize = 12.sp,
-        fontWeight = FontWeight.Bold,
+        fontWeight = if (state == LiveState.NoData) FontWeight.Normal else FontWeight.Bold,
         maxLines = 1,
         softWrap = false,
         modifier = modifier

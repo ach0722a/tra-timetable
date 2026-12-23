@@ -572,8 +572,8 @@ private fun FavoriteCard(p: PinnedSummary, state: UiState, onClick: () -> Unit) 
             val labels = RowLabels.labels(p.next.map { it.journey }, favNos)
             p.next.forEachIndexed { i, o ->
                 val first = o.journey.legs.first()
-                val live = state.live?.trains?.get(first.trip.trainNo)
-                val lastLive = state.live?.trains?.get(o.journey.legs.last().trip.trainNo)
+                val live = state.live?.usableTrains()?.get(first.trip.trainNo)
+                val lastLive = state.live?.usableTrains()?.get(o.journey.legs.last().trip.trainNo)
                 val arrDelay = if (o.journey.isDirect) live?.delayMinutes else lastLive?.delayMinutes
                 val delayed = TrainEta.isDelayed(arrDelay)
                 val big = i == 0
@@ -596,7 +596,7 @@ private fun FavoriteCard(p: PinnedSummary, state: UiState, onClick: () -> Unit) 
                         color = if (delayed) RailColors.late else MaterialTheme.colorScheme.onSurface,
                     )
                     Box(Modifier.weight(1f))
-                    DelayChip(live)
+                    DelayChip(live, short = true)
                 }
                 if (!o.journey.isDirect) {
                     Column(Modifier.padding(start = 12.dp, top = 4.dp)) {
@@ -781,8 +781,8 @@ private fun PaidUpcomingBookingCard(
                 }
                 val isLegToday = leg.departDateTime.toLocalDate() == today || leg.arriveDateTime.toLocalDate() == today
                 val live = if (isLegToday) {
-                    state.live?.trains?.get(leg.trainNo)
-                        ?: state.live?.trains?.get(leg.trainNo.trimStart('0').ifEmpty { "0" })
+                    state.live?.usableTrains()?.get(leg.trainNo)
+                        ?: state.live?.usableTrains()?.get(leg.trainNo.trimStart('0').ifEmpty { "0" })
                 } else null
                 val delayed = isLegToday && TrainEta.isDelayed(live?.delayMinutes)
                 val arrMin = leg.arriveDateTime.hour * 60 + leg.arriveDateTime.minute
@@ -990,7 +990,7 @@ private fun UpcomingBookingCard(
         today.plusDays(1) -> "明日 ${formatBookingDateWithWeekday(b.rideDate)}"
         else -> formatBookingDateWithWeekday(b.rideDate)
     }
-    val live = if (isToday) state.live?.trains?.get(leg.trip.trainNo) else null
+    val live = if (isToday) state.live?.usableTrains()?.get(leg.trip.trainNo) else null
     val delayed = isToday && TrainEta.isDelayed(live?.delayMinutes)
 
     Surface(
