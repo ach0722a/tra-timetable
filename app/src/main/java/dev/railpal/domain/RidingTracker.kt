@@ -104,6 +104,9 @@ object RidingTracker {
     /** 超過預計抵達時間幾分鐘後自動結束追蹤。 */
     const val PAST_ETA_BUFFER_MINUTES = 15
 
+    /** 這趟完全沒拿到過即時資料時，再多等這麼久才自動結束（審查 I11：誤點可能超過 15 分）。 */
+    const val NO_LIVE_EXTRA_BUFFER_MINUTES = 45
+
     /** 變更下車站：若改往更後面或未提醒的站，重設 [alightingAlertSent] 以便在新下車站前正常提醒。 */
     fun changeAlightingStation(session: RidingSession, newStationId: String): RidingSession =
         if (newStationId == session.alightingStationId) session
@@ -117,6 +120,8 @@ object RidingTracker {
         nowMin: Int,
         recentSamples: List<LocationSample> = emptyList(),
         pastEtaBufferMinutes: Int = PAST_ETA_BUFFER_MINUTES,
+        /** 這趟最後一次已知的誤點（即時清單暫時沒有這班車、或 App 被重開時沿用）。 */
+        knownDelay: Int? = null,
     ): RidingProgress {
         val originIdx = trip.indexOf(session.originStationId).coerceAtLeast(0)
         val rawAlightIdx = trip.indexOf(session.alightingStationId)
@@ -124,7 +129,9 @@ object RidingTracker {
         val effectiveAlightingId = trip.stops[alightingIdx].stationId
         val alightingName = stationsById[effectiveAlightingId]?.name ?: effectiveAlightingId
 
-        val delay = (live?.delayMinutes ?: 0).coerceAtLeast(0)
+        // 沒有即時資料時沿用最後一次已知誤點，不當成 0（審查 I11）
+        val delay = (live?.delayMinutes ?: knownDelay ?: 0).coerceAtLeast(0)
+        val etaBuffer = if (live == null && knownDelay == null) pastEtaBufferMinutes + NO_LIVE_EXTRA_BUFFER_MINUTES else pastEtaBufferMinutes
         val scheduledArr = trip.stops[alightingIdx].arrival
         val estimatedArr = TrainEta.estimatedMinutes(scheduledArr, delay)
         val minutesUntil = TrainEta.minutesFromNow(
@@ -199,7 +206,7 @@ object RidingTracker {
         if (autoEndReason == null) {
             if (recentSamples.isNotEmpty() && RidingDetector.isOffRoute(recentSamples, trip, stationsById)) {
                 autoEndReason = AutoEndReason.OFF_ROUTE
-            } else if (minutesUntil <= -pastEtaBufferMinutes) {
+            } else if (minutesUntil <= -etaBuffer) {
                 autoEndReason = AutoEndReason.PAST_ETA_BUFFER
             }
         }

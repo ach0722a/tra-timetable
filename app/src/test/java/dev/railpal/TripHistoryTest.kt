@@ -79,7 +79,9 @@ class TripHistoryTest {
 
     @Test fun arrivedIsRecorded() {
         assertEquals(RidingOutcome.DONE, decide(RidingEnd.ARRIVED, arr))
-        assertEquals(RidingOutcome.DONE, decide(RidingEnd.PAST_ETA, arr.plusMinutes(15)))
+        assertEquals(RidingOutcome.DONE, decide(RidingEnd.PAST_ETA, arr.plusMinutes(15), delay = 0))
+        // 整趟沒有即時資料就超時：問主人，不直接記（審查 I11）
+        assertEquals(RidingOutcome.ASK, decide(RidingEnd.PAST_ETA, arr.plusMinutes(60)))
     }
 
     @Test fun manualStopNearArrivalCountsButEarlyStopAsks() {

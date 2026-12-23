@@ -30,6 +30,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /**
  * 搭乘中模式前景服務：
@@ -147,7 +149,11 @@ class RidingForegroundService : Service() {
      * - 搭乘中核心為每 90 秒同步即時看板，以 `FOREGROUND_SERVICE_TYPE_DATA_SYNC` 啟動；
      * - 不依賴定位權限，即使使用者拒絕定位或手動啟動也絕不拋出 SecurityException。
      */
+    /** 這次服務啟動後有沒有呼叫過 startForeground。 */
+    private var foregroundStarted = false
+
     private fun startForegroundSafely(notification: Notification) {
+        foregroundStarted = true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val fgsType = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
             try {
@@ -189,12 +195,17 @@ class RidingForegroundService : Service() {
         }
 
         val today = TraRepository.now().toLocalDate()
-        val trip = runCatching {
+        val trip = orNull {
             repo.trainByNo(session.trainNo, today) ?: repo.trainByNo(session.trainNo, today.minusDays(1))
-        }.getOrNull() ?: return false
+        } ?: return false
 
-        val stationsById = runCatching { repo.stations().associateBy { it.id } }.getOrDefault(emptyMap())
-        val liveSnap = runCatching { repo.live() }.getOrNull()
+        val stationsById = orNull { repo.stations().associateBy { it.id } }.orEmpty()
+        // 等即時資料時（網路慢或排隊，最多約 25 秒）主人可能按了「結束」：取消要往外傳，不能當成一般錯誤吞掉
+        val liveSnap = orNull { repo.live() }
+        currentCoroutineContext().ensureActive()
+        // 等待期間搭乘已結束或換了一班：不要把舊的搭乘寫回去（審查 I6）
+        val cur = store.session.value
+        if (cur == null || cur.startedAtMs != session.startedAtMs || cur.trainNo != session.trainNo) return cur != null
 
         // 僅在「已開自動偵測且有大約位置權限」時偶爾取一次粗略位置，只留記憶體判斷是否離線
         val allowCoarse = runCatching { repo.settings.current().autoDetectRiding }.getOrDefault(false) &&
@@ -209,15 +220,18 @@ class RidingForegroundService : Service() {
         }
 
         val nowMin = TraRepository.nowMinutes()
-        val trainLive = liveSnap?.trains?.get(trip.trainNo)
+        val trainLive = liveSnap?.usableTrains()?.get(trip.trainNo)
         val progress = RidingTracker.evaluate(
-            session = session,
+            session = cur,
             trip = trip,
             stationsById = stationsById,
             live = trainLive,
             nowMin = nowMin,
             recentSamples = if (allowCoarse) inMemorySamples.toList() else emptyList(),
+            knownDelay = store.ending()?.lastDelay,
         )
+        currentCoroutineContext().ensureActive()
+        if (store.session.value?.startedAtMs != session.startedAtMs) return store.session.value != null
 
         // 搭車紀錄用：只採用搭乘期間拿到的即時資料，沒有就留空
         val freshDelay = trainLive?.delayMinutes?.takeIf { (liveSnap?.fetchedAt ?: 0L) >= session.startedAtMs - LIVE_FRESH_MS }
@@ -250,7 +264,23 @@ class RidingForegroundService : Service() {
         return !progress.shouldAutoEnd
     }
 
+    /** 一般錯誤回傳 null；取消（主人按了結束、服務被關）照樣往外傳。 */
+    private suspend fun <T> orNull(block: suspend () -> T): T? = try {
+        block()
+    } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+
     private fun stopTracking() {
+        // 用 startForegroundService 叫起來、但已經沒有搭乘（例如改下車站時剛好結束）：
+        // Android 規定一定要先 startForeground 才能停，否則 App 會被系統關掉（審查小問題 1）
+        if (!foregroundStarted) {
+            runCatching {
+                startForegroundSafely(RidingNotifications.buildPlaceholderOngoingNotification(applicationContext, "搭乘已結束"))
+            }
+        }
         running = false
         pollJob?.cancel()
         pollJob = null

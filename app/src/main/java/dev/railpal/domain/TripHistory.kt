@@ -89,7 +89,8 @@ object TripRules {
             // 火車不會早到 10 分鐘以上：資料怪怪的就問，不要亂記
             RidingEnd.ARRIVED ->
                 if (tracked && !now.isBefore(arriveAt.minusMinutes(10))) RidingOutcome.DONE else RidingOutcome.ASK
-            RidingEnd.PAST_ETA -> if (tracked) RidingOutcome.DONE else RidingOutcome.ASK
+            // 整趟沒拿到過即時資料就超時結束：不確定有沒有搭完，問主人（審查 I11）
+            RidingEnd.PAST_ETA -> if (tracked && delayMinutes != null) RidingOutcome.DONE else RidingOutcome.ASK
             RidingEnd.FOUND_LATER -> RidingOutcome.ASK
             RidingEnd.OFF_ROUTE, RidingEnd.STOPPED -> when {
                 now.isBefore(departAt.plusMinutes(delay)) -> RidingOutcome.DROP

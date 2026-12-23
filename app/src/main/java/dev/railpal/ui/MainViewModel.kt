@@ -1093,6 +1093,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun changeAlightingStation(stationId: String) {
         _showChangeAlighting.value = false
+        if (ridingSession.value == null) {
+            _state.update { it.copy(message = "搭乘已經結束") }
+            return
+        }
         RidingForegroundService.changeAlighting(getApplication(), stationId)
         val name = _state.value.stations.firstOrNull { it.id == stationId }?.name ?: stationId
         _state.update { it.copy(message = "已更改下車站為$name，通知已同步更新") }

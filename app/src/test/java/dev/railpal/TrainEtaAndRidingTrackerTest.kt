@@ -186,14 +186,25 @@ class TrainEtaAndRidingTrackerTest {
         assertTrue(offRoute.shouldAutoEnd)
         assertEquals(AutoEndReason.OFF_ROUTE, offRoute.autoEndReason)
 
-        // 4. 沒有即時資料且超過預計抵達時間緩衝（23:49 + 15 分 = 00:04 之後）→ 自動結束
-        val expired = RidingTracker.evaluate(
+        // 4. 整趟沒有即時資料：誤點可能超過 15 分，多等 45 分（23:49 + 60 分 = 00:49 之後）才自動結束（審查 I11）
+        val noData = RidingTracker.evaluate(
             session, trip, stationsById,
             live = null,
             nowMin = TimeParser.parseHm("00:10"),
         )
+        assertFalse(noData.shouldAutoEnd)
+        val expired = RidingTracker.evaluate(
+            session, trip, stationsById,
+            live = null,
+            nowMin = TimeParser.parseHm("00:50"),
+        )
         assertTrue(expired.shouldAutoEnd)
         assertEquals(AutoEndReason.PAST_ETA_BUFFER, expired.autoEndReason)
+        // 即時清單暫時沒有這班車：沿用最後一次已知的晚 20 分（23:49 + 20 + 15 = 00:24）
+        val known = RidingTracker.evaluate(session, trip, stationsById, live = null, nowMin = TimeParser.parseHm("00:10"), knownDelay = 20)
+        assertFalse(known.shouldAutoEnd)
+        assertEquals(20, known.delayMinutes)
+        assertTrue(RidingTracker.evaluate(session, trip, stationsById, live = null, nowMin = TimeParser.parseHm("00:25"), knownDelay = 20).shouldAutoEnd)
 
         // 正常行駛中不應結束
         val normal = RidingTracker.evaluate(
