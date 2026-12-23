@@ -106,6 +106,14 @@ class MainActivity : ComponentActivity() {
         })
         setContent {
             val settings by vm.settings.collectAsState()
+            // 狀態列圖示顏色跟著 App 的主題，而不是手機設定（審查小問題 2：App 深色、手機淺色時圖示變黑看不到）
+            val dark = useDarkTheme(settings.theme, androidx.compose.foundation.isSystemInDarkTheme())
+            androidx.compose.runtime.LaunchedEffect(dark) {
+                val transparent = android.graphics.Color.TRANSPARENT
+                val style = if (dark) androidx.activity.SystemBarStyle.dark(transparent)
+                else androidx.activity.SystemBarStyle.light(transparent, transparent)
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
             RailPalTheme(settings.theme) {
                 val size = calculateWindowSizeClass(this)
                 val twoPane = size.widthSizeClass != WindowWidthSizeClass.Compact

@@ -78,14 +78,27 @@ fun useDarkTheme(mode: ThemeMode, systemDark: Boolean): Boolean = when (mode) {
 @Composable
 fun RailPalTheme(mode: ThemeMode = ThemeMode.LIGHT, content: @Composable () -> Unit) {
     val dark = useDarkTheme(mode, isSystemInDarkTheme())
+    RailColors.dark = dark
     MaterialTheme(colorScheme = if (dark) Dark else Light, content = content)
 }
 
 object RailColors {
+    /** 目前是否為深色主題（由 [RailPalTheme] 設定）：準點／誤點字色在深底上要換亮一點（審查 I9）。 */
+    @Volatile var dark: Boolean = false
+
     // 淺色背景上對比度皆 ≥ 4.5:1；車種膠囊底色與白字對比度皆 ≥ 4.5:1（ThemeTest 檢查）
-    val onTime = Color(0xFF1A7A4A)
-    val late = Color(0xFFC62828)
-    val slightlyLate = Color(0xFF9A5800)
+    val onTimeLight = Color(0xFF1A7A4A)
+    val lateLight = Color(0xFFC62828)
+    val slightlyLateLight = Color(0xFF9A5800)
+
+    // 深色背景（#121517）上對比度皆 ≥ 4.5:1
+    val onTimeDark = Color(0xFF6FD39A)
+    val lateDark = Color(0xFFFF8A80)
+    val slightlyLateDark = Color(0xFFF0B45A)
+
+    val onTime: Color get() = if (dark) onTimeDark else onTimeLight
+    val late: Color get() = if (dark) lateDark else lateLight
+    val slightlyLate: Color get() = if (dark) slightlyLateDark else slightlyLateLight
     /** 「記得付款」醒目琥珀橘紅配色（對比度 > 6:1）。 */
     val unpaidBg = Color(0xFFFFEDD5)
     val unpaidText = Color(0xFF9A3412)

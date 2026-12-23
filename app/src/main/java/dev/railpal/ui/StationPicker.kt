@@ -171,7 +171,7 @@ fun StationPicker(
                             if (granted) locate() else permission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
                         }) { Icon(Icons.Filled.MyLocation, "找最近的車站") }
                         IconButton(onClick = { searching = !searching; query = "" }) { Icon(Icons.Filled.Search, "搜尋車站") }
-                        if (!single) TextButton(onClick = { onConfirm(o, d) }) { Text("確定", color = Color.White, fontSize = 17.sp) }
+                        if (!single) TextButton(onClick = { onConfirm(o, d) }) { Text("確定", color = MaterialTheme.colorScheme.onPrimary, fontSize = 17.sp) }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.primary,
@@ -223,7 +223,7 @@ fun StationPicker(
                                 Row(
                                     Modifier
                                         .fillMaxWidth()
-                                        .background(if (sel) Color.White else Color.Transparent)
+                                        .background(if (sel) MaterialTheme.colorScheme.surface else Color.Transparent)
                                         .combinedClickable(onClick = { group = g })
                                         .padding(horizontal = 16.dp, vertical = 14.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -241,7 +241,8 @@ fun StationPicker(
                             }
                         }
                         // 右欄：該分類的車站
-                        Box(Modifier.weight(0.58f).fillMaxHeight().background(Color.White)) {
+                        // 右欄底色跟著主題（深色模式不能寫死白底，審查 I9）
+                        Box(Modifier.weight(0.58f).fillMaxHeight().background(MaterialTheme.colorScheme.surface)) {
                             if (group == FAVORITE_GROUP) {
                                 FavoriteStationList(
                                     favoriteIds.mapNotNull { byId[it] },
@@ -273,7 +274,7 @@ private fun PickCell(label: String, name: String?, active: Boolean, modifier: Mo
         Surface(
             onClick = onClick,
             shape = RoundedCornerShape(10.dp),
-            color = Color.White,
+            color = MaterialTheme.colorScheme.surface,
             shadowElevation = if (active) 0.dp else 2.dp,
             modifier = Modifier
                 .fillMaxWidth()
