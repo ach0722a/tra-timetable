@@ -43,6 +43,15 @@ class StationToolsTest {
         assertTrue(g.keys.toList().indexOf("臺北") < g.keys.toList().indexOf("臺東"))
     }
 
+    @Test fun mainStationComesFirstInItsCounty() {
+        // 小問題 10：新竹縣的站（站碼較小）原本排在新竹站前面，要捲才看得到。
+        val g = StationTools.byCounty(stations)
+        assertEquals("新竹", g.getValue("新竹").first().name)
+        assertEquals("臺北", g.getValue("臺北").first().name)
+        assertEquals("彰化", g.getValue("彰化").first().name)
+        assertEquals("板橋", g.getValue("新北").first().name)
+    }
+
     @Test fun nearestStationFromCoordinates() {
         // 新竹火車站前
         val (s, km) = StationTools.nearest(stations, 24.8020, 120.9720).single()

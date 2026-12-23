@@ -17,12 +17,19 @@ object StationTools {
     /** 「新竹市」「新竹縣」→「新竹」；「台中市」→「臺中」。 */
     fun countyGroup(city: String): String = city.trim().replace('台', '臺').removeSuffix("市").removeSuffix("縣")
 
-    /** 依縣市分組，組內依站碼排序；組的順序照 [COUNTY_ORDER]，其他放最後。 */
+    /** 縣市名稱不是站名時的主要車站。 */
+    private val MAIN_STATION = mapOf("新北" to "板橋", "雲林" to "斗六", "南投" to "集集")
+
+    /** 這個縣市的主要車站：同名車站（新竹、臺中…），否則照 [MAIN_STATION]。 */
+    fun isMainStation(county: String, s: Station): Boolean =
+        normalize(s.name) == normalize(MAIN_STATION[county] ?: county)
+
+    /** 依縣市分組，主要車站放第一個，其餘依站碼排序；組的順序照 [COUNTY_ORDER]，其他放最後。 */
     fun byCounty(stations: List<Station>): LinkedHashMap<String, List<Station>> {
         val groups = stations.filter { it.city.isNotBlank() }.groupBy { countyGroup(it.city) }
         val out = LinkedHashMap<String, List<Station>>()
         (COUNTY_ORDER + groups.keys.filter { it !in COUNTY_ORDER }.sorted()).forEach { c ->
-            groups[c]?.let { out[c] = it.sortedBy { s -> s.id } }
+            groups[c]?.let { out[c] = it.sortedWith(compareBy<Station>({ s -> !isMainStation(c, s) }, { s -> s.id })) }
         }
         return out
     }
