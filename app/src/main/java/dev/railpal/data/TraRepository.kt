@@ -633,17 +633,10 @@ class TraRepository(private val context: Context) {
         if (!settings.current().calendarSyncEnabled) return emptyList()
         if (!CalendarBookingScanner.hasCalendarPermission(context)) return emptyList()
         val descriptions = CalendarBookingScanner.scanPaidBookingDescriptions(context, now.toLocalDate())
-        // 行事曆事件被刪掉時自動清掉對應的隱藏紀錄
+        // 只清掉乘車日已過很久的隱藏紀錄；行事曆暫時讀不到不影響「不搭了」（審查 I4）
         val hidden = calendarBookingStore.hiddenTickets()
         if (hidden.isNotEmpty()) {
-            // 範圍要涵蓋自動記錄搭車往前找的天數，否則「不搭了」的票過兩天會被當成有搭
-            val recent = CalendarBookingScanner.scanPaidBookingDescriptions(
-                context,
-                now.toLocalDate(),
-                lookbackDays = CalendarBookingScanner.TRIP_RECORD_LOOKBACK_DAYS + 1,
-            )
-            val present = recent.mapNotNull { TraBookingV1Parser.parse(it) }.map { HiddenTickets.key(it) }.toSet()
-            val kept = HiddenTickets.prune(hidden, present)
+            val kept = HiddenTickets.pruneExpired(hidden, now.toLocalDate())
             if (kept.size != hidden.size) calendarBookingStore.retainHiddenTickets(kept)
         }
         if (descriptions.isEmpty()) return emptyList()
