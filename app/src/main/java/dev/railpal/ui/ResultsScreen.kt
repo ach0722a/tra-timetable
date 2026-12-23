@@ -55,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -120,13 +121,29 @@ data class ResultRowMetrics(
     val fareSp: Int,
     val heartWidthDp: Int,
     val compactHeader: Boolean,
+    /** false：字體放大時狀態（已開出、晚 N 分）移到時間下方第二行，避免被切掉。 */
+    val statusInline: Boolean = true,
 ) {
     /** 固定欄位寬度加總（不含中間彈性時間欄）。 */
     val fixedColumnsWidthDp: Int
         get() = horizontalStartDp + horizontalEndDp + typeColWidthDp + statusWidthDp + fareWidthDp + heartWidthDp
 
     companion object {
-        fun forWidth(widthDp: Float): ResultRowMetrics = when {
+        /** 字體放大到這個倍數以上、且畫面不寬時，狀態改放第二行。 */
+        const val STACK_STATUS_FONT_SCALE = 1.15f
+
+        fun forWidth(widthDp: Float, fontScale: Float = 1f): ResultRowMetrics {
+            val base = baseForWidth(widthDp)
+            if (fontScale < STACK_STATUS_FONT_SCALE || widthDp >= 600f) return base
+            // 狀態欄讓出來：票價欄多一點空間給放大的「查價中」/「$1234」。
+            return base.copy(
+                statusInline = false,
+                fareWidthDp = base.fareWidthDp + base.statusWidthDp / 2,
+                statusWidthDp = 0,
+            )
+        }
+
+        private fun baseForWidth(widthDp: Float): ResultRowMetrics = when {
             widthDp < 350f -> ResultRowMetrics(
                 horizontalStartDp = 6,
                 horizontalEndDp = 2,
@@ -221,7 +238,8 @@ fun ResultsScreen(
     }
 
     BoxWithConstraints(modifier) {
-        val metrics = remember(maxWidth) { ResultRowMetrics.forWidth(maxWidth.value) }
+        val fontScale = LocalDensity.current.fontScale
+        val metrics = remember(maxWidth, fontScale) { ResultRowMetrics.forWidth(maxWidth.value, fontScale) }
         val actionIconMod = if (metrics.compactHeader) Modifier.size(38.dp) else Modifier
         Column(Modifier.fillMaxSize()) {
             TopAppBar(
@@ -518,6 +536,18 @@ private fun ResultRow(
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (!metrics.statusInline && st.text.isNotBlank()) {
+                Text(
+                    st.text,
+                    color = st.color ?: if (faded) main else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = metrics.statusSp.sp,
+                    fontWeight = if (st.color != null) FontWeight.Bold else FontWeight.Normal,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             if (!j.isDirect) {
                 Text(
                     j.transferStationIds.zip(j.waits).joinToString("、") { (s, w) -> "${names[s] ?: s}轉 等${w}分" },
@@ -530,16 +560,18 @@ private fun ResultRow(
                 )
             }
         }
-        Text(
-            st.text,
-            color = st.color ?: if (faded) main else MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = metrics.statusSp.sp,
-            fontWeight = if (st.color != null) FontWeight.Bold else FontWeight.Normal,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier.width(metrics.statusWidthDp.dp),
-        )
+        if (metrics.statusInline) {
+            Text(
+                st.text,
+                color = st.color ?: if (faded) main else MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = metrics.statusSp.sp,
+                fontWeight = if (st.color != null) FontWeight.Bold else FontWeight.Normal,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.width(metrics.statusWidthDp.dp),
+            )
+        }
         Text(
             fareLabel(o, faresPending),
             color = if (faded) main else MaterialTheme.colorScheme.secondary,
