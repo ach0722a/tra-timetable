@@ -113,19 +113,21 @@ object TraBookingV1Parser {
     }
 
     /**
-     * 批次解析多筆行事曆說明，濾除已過期（超過抵達後 30 分鐘）與重複 `booking_code`，依出發時間由近到遠排序。
+     * 批次解析多筆行事曆說明，濾除已過期（超過抵達後 30 分鐘）與重複（同代碼同乘車日），依出發時間由近到遠排序。
      */
     fun parseUpcoming(
         descriptions: List<String?>,
         now: LocalDateTime,
     ): List<PaidCalendarBooking> {
         if (descriptions.isEmpty()) return emptyList()
+        // 同一訂票代碼、不同乘車日（例如來回票）是不同的票：用「代碼＋乘車日」判斷重複（審查 I10）
         val byCode = LinkedHashMap<String, PaidCalendarBooking>()
         for (desc in descriptions) {
             val parsed = parse(desc) ?: continue
             if (isExpired(parsed, now)) continue
-            if (parsed.bookingCode !in byCode) {
-                byCode[parsed.bookingCode] = parsed
+            val key = HiddenTickets.key(parsed)
+            if (key !in byCode) {
+                byCode[key] = parsed
             }
         }
         return byCode.values.sortedWith(
@@ -161,7 +163,7 @@ object TraBookingV1Parser {
     ): PaidCalendarBooking? {
         val active = bookings
             .filter { isWithinWidgetWindow(it, now) }
-            .distinctBy { it.bookingCode }
+            .distinctBy { HiddenTickets.key(it) }
         if (active.isEmpty()) return null
 
         return active.minWithOrNull(
