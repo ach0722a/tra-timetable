@@ -121,7 +121,11 @@ class JourneyPlanner(
             val found = earliestArrival(origin, dest, t, maxTransfers + 1)
             if (found.isEmpty()) break
             found.filter { !it.isDirect }.forEach { candidates.putIfAbsent(it.key, it) }
-            if (candidates.size >= maxTransferOptions) break
+            // 只算「會留下來」的方案：被直達或更好方案支配的早班候選不該把名額用完（小問題 9）。
+            if (candidates.size >= maxTransferOptions) {
+                val all = directs + candidates.values
+                if (candidates.values.count { !isDominated(it, all) } >= maxTransferOptions) break
+            }
             t = found.minOf { it.departure } + 1
         }
         val all = directs + candidates.values
